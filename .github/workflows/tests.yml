@@ -50,7 +50,11 @@ env:
     tests.test_import tests.test_synth tests.test_sources tests.test_release100 tests.test_stems_to_song
     tests.test_plugins tests.test_measure tests.test_agent tests.test_agent_projects
     tests.test_agent_sessions tests.test_malformed tests.test_docs tests.test_vendor tests.test_tg_format tests.test_gplegacy tests.test_gpexport_legacy tests.test_gpx tests.test_notation_export
-    tests.test_tablature tests.test_tablature_syntax tests.test_tablature_sync
+    tests.test_tablature tests.test_tablature_structure tests.test_tablature_techniques
+    tests.test_tablature_commands tests.test_tablature_percussion_chords tests.test_tablature_syntax
+    tests.test_tablature_sync tests.test_tablature_playback_state tests.test_tablature_export_state
+    tests.test_tablature_standalone_it tests.test_gpimport_interchange tests.test_gpimport_percussion
+    tests.test_gp5_export
     tests.test_band_imports tests.test_band_expression tests.test_band_instruments tests.test_band_delivery
     tests.test_rehearsal_setup tests.test_rehearsal_edit tests.test_score_collection tests.test_real_arrangement
     tests.test_complex_rhythm tests.test_complex_interchange tests.test_complex_routing tests.test_expressive_gp5
@@ -112,8 +116,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: tablature
-            modules: tests.test_tablature_page
+          - name: tablature-core
+            modules: >-
+              tests.test_tablature_page tests.test_tablature_engraving_page
+              tests.test_tablature_clipboard_page tests.test_tablature_pattern_roll_page
+          - name: tablature-features
+            modules: >-
+              tests.test_tablature_entry_page tests.test_tablature_repeats_tempo_page
+              tests.test_tablature_chords_lyrics_page
           - name: core-pages
             modules: >-
               tests.test_page tests.test_workflow_page tests.test_release070_page

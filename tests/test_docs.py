@@ -85,6 +85,7 @@ class TestDocs(unittest.TestCase):
         setups = [s for job in flow["jobs"].values() for s in job["steps"] if "setup-python" in s.get("uses", "")]
         self.assertTrue(setups and all(s["with"].get("cache") == "pip" for s in setups))
         portable = flow["env"]["PORTABLE"].split()
+        self.assertEqual(len(portable), len(set(portable)))
         page_job = flow["jobs"]["page"]
         self.assertEqual(next(s["run"] for s in page_job["steps"] if s.get("name") == "Page tests").strip(),
                          "python -u -m unittest -v ${{ matrix.modules }}")
