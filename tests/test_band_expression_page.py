@@ -1,10 +1,12 @@
 """Headless real-control phrase techniques; reusable against the final executable."""
 import unittest
 
+from tests.page_fixture import skip_without_playwright
 from tests import test_tablature_page as helpers
 from vulturetracker import api
 
 
+@skip_without_playwright
 class TestBandExpressionPage(unittest.TestCase):
     page = helpers.TestTablaturePage.page
     muted_page = helpers.TestTablaturePage.muted_page

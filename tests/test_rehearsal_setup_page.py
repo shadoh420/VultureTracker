@@ -3,10 +3,12 @@ import json
 import unittest
 
 from vulturetracker import api
+from tests.page_fixture import skip_without_playwright
 from tests import test_tablature_page as helpers
 from tests.test_tablature_sync import complete_song_seed
 
 
+@skip_without_playwright
 class TestRehearsalSetupPage(unittest.TestCase):
     page = helpers.TestTablaturePage.page
     muted_page = helpers.TestTablaturePage.muted_page

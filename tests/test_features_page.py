@@ -10,54 +10,28 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-try:
-    from playwright.sync_api import Error as PlaywrightError, sync_playwright
-except ImportError:  # pragma: no cover
-    sync_playwright = None
+from tests import page_fixture
 from vulturetracker import agent, gui, server
 from vulturetracker.wavload import write_wav
 from tests.test_gui import SONG_BLOCK, sine, RATE
 
 
-@unittest.skipIf(sync_playwright is None, 'playwright not installed')
+@page_fixture.skip_without_playwright
 class TestFeaturesPage(unittest.TestCase):
     @contextlib.contextmanager
     def page(self, text=SONG_BLOCK):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(gui, 'remember_song'), \
-                mock.patch.object(agent, 'settings_path', lambda: Path(tmp) / 'agent.json'):
-            d = Path(tmp)
-            write_wav(d / 'a.wav', RATE, [sine(440)])
-            write_wav(d / 'b.wav', RATE, [sine(880)])
-            (d / 'song.yaml').write_bytes(text.encode())
-            st = server.Handler.state = gui.State(d / 'song.yaml')
-            srv = server._Server(('127.0.0.1', 0), server.Handler)
-            threading.Thread(target=srv.serve_forever, daemon=True).start()
-            errors = []
-            try:
-                with sync_playwright() as p:
-                    exe = os.environ.get('VT_CHROMIUM')
-                    try:
-                        browser = p.chromium.launch(**({'executable_path': exe} if exe else {}))
-                    except PlaywrightError as e:
-                        self.skipTest(f'no browser to drive the page with: {str(e).splitlines()[0]}')
-                    # the token as a header on every request, page.request's too (page.url stays the bare address the tests add to)
-                    page = browser.new_page(viewport={'width': 1500, 'height': 900}, extra_http_headers={'X-VT-Token': srv.token})
-                    page.on('pageerror', lambda e: errors.append(str(e)))
-                    page.goto(f'http://127.0.0.1:{srv.server_address[1]}/')
-                    page.wait_for_function("typeof S !== 'undefined' && S && S.song && S.song.facts")
-                    page.evaluate("localStorage.removeItem('uiscale'); localStorage.removeItem('agent')")
-                    # These feature cases exercise the optional pattern tools.
-                    page.locator('#pat-advanced').evaluate('(e)=>e.open=true')
-                    yield page, d
-                    browser.close()
-                self.assertEqual(errors, [])
-            finally:
-                srv.shutdown()
-                srv.server_close()
-                for s in {st, server.Handler.state}:
-                    if s:
-                        s.close()
-                server.Handler.state = None
+        # the token as a header on every request, page.request's too (page.url stays the bare address the tests add to)
+        with page_fixture.open_page(
+            text=text,
+            width=1500,
+            height=900,
+            token_in_url=False,
+            patch_agent=True,
+            clear_storage=('uiscale', 'agent'),
+        ) as (page, _st, d):
+            # These feature cases exercise the optional pattern tools.
+            page.locator('#pat-advanced').evaluate('(e)=>e.open=true')
+            yield page, d
 
     def settle(self, page):
         page.wait_for_function("EDQ.n===0")

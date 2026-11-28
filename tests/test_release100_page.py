@@ -13,13 +13,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-try:
-    from playwright.sync_api import Error as PlaywrightError, sync_playwright
-except ImportError:  # pragma: no cover
-    sync_playwright = None
+from tests import page_fixture
 from vulturetracker import __version__, faust, gui, server
 from vulturetracker.wavload import write_wav
 from tests.test_gui import SONG, SONG_INS, sine, RATE
+
+PlaywrightError = page_fixture.PlaywrightError
+sync_playwright = page_fixture.sync_playwright
 
 LEVEL = ("(()=>{const a=FA.an,x=new Float32Array(a.fftSize);a.getFloatTimeDomainData(x);let m=0;"
          "for(const v of x)m=Math.max(m,Math.abs(v));return m})()")
@@ -31,42 +31,13 @@ def _tmpdir(self):  # TestCase.enterContext is 3.11+; the floor is 3.10
     return d.name
 
 
-@unittest.skipIf(sync_playwright is None, 'playwright not installed')
+@page_fixture.skip_without_playwright
 class TestRelease100Page(unittest.TestCase):
     @contextlib.contextmanager
-    def page(self, text=SONG, width=1400, height=900):
+    def page(self, text=SONG, width=1400, height=900, muted=False):
         """(page, state, folder) of a song made from `text` served on its own; page errors fail the test."""
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(gui, 'remember_song'):
-            d = Path(tmp)
-            write_wav(d / 'a.wav', RATE, [sine(440)])
-            write_wav(d / 'b.wav', RATE, [sine(880)])
-            (d / 'song.yaml').write_bytes(text.encode())
-            st = server.Handler.state = gui.State(d / 'song.yaml')
-            srv = server._Server(('127.0.0.1', 0), server.Handler)
-            threading.Thread(target=srv.serve_forever, daemon=True).start()
-            errors = []
-            try:
-                with sync_playwright() as p:
-                    exe = os.environ.get('VT_CHROMIUM')
-                    try:
-                        browser = p.chromium.launch(**({'executable_path': exe} if exe else {}))
-                    except PlaywrightError as e:
-                        self.skipTest(f'no browser to drive the page with: {str(e).splitlines()[0]}')
-                    page = browser.new_page(viewport={'width': width, 'height': height})
-                    page.on('pageerror', lambda e: errors.append(str(e)))
-                    page.goto(f'http://127.0.0.1:{srv.server_address[1]}/?token={srv.token}')
-                    page.wait_for_function("typeof S !== 'undefined' && S && S.song && S.song.facts")
-                    page.evaluate("localStorage.removeItem('uiscale'); localStorage.removeItem('faustcode')")
-                    yield page, server.Handler.state, d
-                    browser.close()
-                self.assertEqual(errors, [])
-            finally:
-                srv.shutdown()
-                srv.server_close()
-                for s in {st, server.Handler.state}:
-                    if s:
-                        s.close()
-                server.Handler.state = None
+        with page_fixture.open_page(text=text, width=width, height=height, muted=muted, sine_fn=sine) as result:
+            yield result
 
     def test_version_ui_scale_and_section_rename(self):
         text = SONG + 'sections:\n  intro: [0, 1]  # the start\n'
@@ -84,11 +55,7 @@ class TestRelease100Page(unittest.TestCase):
             self.assertEqual(page.evaluate('[CUR.row, CUR.ch, CUR.col]'), [2, 0, 0])
             page.evaluate('document.activeElement.blur()')
             page.keyboard.press('KeyZ')  # C at OCT 5
-            page.wait_for_function("PAT.rows[2][0].startsWith('C-5') && !S.song.dirty")
-            for _ in range(100):  # the edit's write follows the page's own update
-                if '02: C-5 01' in (d / 'song.yaml').read_text(encoding='utf-8'):
-                    break
-                time.sleep(0.05)
+            page.wait_for_function("!EDQ.n && PAT.key !== null && PAT.rows[2][0].startsWith('C-5') && !S.song.dirty")
             self.assertIn('02: C-5 01', (d / 'song.yaml').read_text(encoding='utf-8'))
             # a typed value's field sits on the value it edits
             left = page.evaluate("(()=>{const el=document.querySelector('#songmeta');typeIn(el,0,9,()=>{},'1');"

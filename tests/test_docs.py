@@ -74,18 +74,27 @@ class TestDocs(unittest.TestCase):
         import yaml
         ci = read(".github/workflows/tests.yml")
         flow = yaml.safe_load(ci)
+        self.assertEqual(flow.get("permissions"), {"contents": "read"})
         self.assertTrue(flow["concurrency"]["cancel-in-progress"])
+        for job in flow["jobs"].values():
+            for s in job["steps"]:
+                if "uses" in s:
+                    self.assertRegex(s["uses"], r"^[^@]+@[0-9a-f]{40}$")
+        self.assertIn("sha256sum -c", ci)
+        self.assertIn("9273b88b67973cc69e54d748ab1b749399d6d07695f1c37d0c59f88b4106074f", ci)
         setups = [s for job in flow["jobs"].values() for s in job["steps"] if "setup-python" in s.get("uses", "")]
         self.assertTrue(setups and all(s["with"].get("cache") == "pip" for s in setups))
         portable = flow["env"]["PORTABLE"].split()
-        page = next(s["run"] for s in flow["jobs"]["tests"]["steps"] if s.get("name") == "Page tests").split()
+        page_job = flow["jobs"]["page"]
+        self.assertEqual(next(s["run"] for s in page_job["steps"] if s.get("name") == "Page tests").strip(),
+                         "python -u -m unittest -v ${{ matrix.modules }}")
+        page = [m for shard in page_job["strategy"]["matrix"]["include"] for m in shard["modules"].split()]
+        self.assertEqual(len(page), len(set(page)))
         modules = {f"tests.{p.stem}" for p in (ROOT / "tests").glob("test_*.py")}
         self.assertEqual(modules - set(portable) - set(page), set())
         # Native workflow regression modules run together with their browser
         # cases in the Chromium job. Windows model coverage is also run locally.
-        mixed = {'tests.test_rehearsal_delivery', 'tests.test_real_interchange', 'tests.test_rehearsal_playback',
-                 'tests.test_complex_rhythm', 'tests.test_complex_interchange', 'tests.test_complex_routing',
-                 'tests.test_expressive_gp5', 'tests.test_advanced_rhythm', 'tests.test_advanced_timing', 'tests.test_repeat_rehearsal', 'tests.test_part_adaptation'}
+        mixed = {'tests.test_rehearsal_delivery', 'tests.test_real_interchange', 'tests.test_rehearsal_playback'}
         self.assertTrue(all(m.endswith("_page") or m in mixed for m in page if m.startswith("tests.")))
         agents = re.search(r"`python -m unittest (tests\.[^`]+)`", read("AGENTS.md")).group(1).split()
         self.assertEqual(sorted(agents), sorted(portable))
@@ -119,10 +128,14 @@ class TestReleaseTools(unittest.TestCase):
         and the files release.py publishes uploaded; AGENTS.md says which exe is published."""
         import yaml
         flow = yaml.safe_load(read(".github/workflows/build.yml"))
+        self.assertEqual(flow.get("permissions"), {"contents": "read"})
         on = flow.get("on", flow.get(True))  # YAML 1.1 reads a bare `on` key as True
         self.assertEqual(on["push"]["tags"], ["v*"])
         self.assertIn("workflow_dispatch", on)
         job, = flow["jobs"].values()
+        for s in job["steps"]:
+            if "uses" in s:
+                self.assertRegex(s["uses"], r"^[^@]+@[0-9a-f]{40}$")
         self.assertEqual(job["runs-on"], "windows-latest")
         runs = [s.get("run", "") for s in job["steps"]]
         python = [s["with"]["python-version"] for s in job["steps"] if "setup-python" in s.get("uses", "")]

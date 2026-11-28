@@ -8,17 +8,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-try:
-    from playwright.sync_api import sync_playwright
-except ImportError:  # pragma: no cover
-    sync_playwright = None
+from tests import page_fixture
 from vulturetracker import gui
 from vulturetracker.server import Handler, _Server
 from vulturetracker.wavload import write_wav
 from tests.test_gui import SONG_BLOCK, sine, RATE
 
 
-@unittest.skipIf(sync_playwright is None, 'playwright not installed')
+@page_fixture.skip_without_playwright
 class TestFeatures080Page(unittest.TestCase):
     def test_openmpt_clipboard_both_ways(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(gui, 'remember_song'):
@@ -33,11 +30,10 @@ class TestFeatures080Page(unittest.TestCase):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             errors = []
             try:
-                with sync_playwright() as pw:
-                    browser = pw.chromium.launch(executable_path=os.environ.get('VT_CHROMIUM') or None)
-                    url = f'http://127.0.0.1:{server.server_address[1]}/?token={server.token}'
-                    context = browser.new_context(viewport={'width': 1700, 'height': 1100})
-                    context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=url[:-1])
+                origin = f'http://127.0.0.1:{server.server_address[1]}'
+                url = f'{origin}/?token={server.token}'
+                with page_fixture.browser_context(viewport={'width': 1700, 'height': 1100}) as context:
+                    context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=origin)
                     page = context.new_page()
                     page.on('pageerror', lambda e: errors.append(str(e)))
                     page.goto(url)
@@ -121,7 +117,6 @@ class TestFeatures080Page(unittest.TestCase):
                     self.assertTrue(page.evaluate(f"PAT.rows[3][0].startsWith('{z}')"))
                     self.assertIn(page.evaluate('PAT.rows[3].join(" | ")'), song.read_text())
                     self.assertEqual(errors, [])
-                    browser.close()
             finally:
                 server.shutdown()
                 server.server_close()
@@ -146,9 +141,8 @@ class TestFeatures080Page(unittest.TestCase):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             errors = []
             try:
-                with sync_playwright() as pw:
-                    browser = pw.chromium.launch(executable_path=os.environ.get('VT_CHROMIUM') or None)
-                    page = browser.new_page(viewport={'width': 1700, 'height': 1100})
+                with page_fixture.browser_context(viewport={'width': 1700, 'height': 1100}) as context:
+                    page = context.new_page()
                     page.on('pageerror', lambda e: errors.append(str(e)))
                     page.goto(f'http://127.0.0.1:{server.server_address[1]}/?token={server.token}')
                     page.wait_for_function('S?.song?.facts && PAT.rows')
@@ -168,7 +162,6 @@ class TestFeatures080Page(unittest.TestCase):
                     # velocity 100 on OpenMPT's curve (squared): v40
                     self.assertIn('C-5 01 v40 ... | E-5 01 v40 ... | G-5 01 v40 ... | C-6 01 v40 ...', song.read_text())
                     self.assertEqual(errors, [])
-                    browser.close()
             finally:
                 server.shutdown()
                 server.server_close()

@@ -8,18 +8,13 @@ import time
 import unittest
 
 from vulturetracker import api, gui
-from tests import test_release100_page as page_fixture
+from tests import page_fixture
 from vulturetracker.server import Handler, _Server
 from vulturetracker.wavload import write_wav
 from tests.test_gui import SONG_BLOCK, sine, RATE
 
-try:
-    from playwright.sync_api import sync_playwright
-except ImportError:
-    sync_playwright = None
 
-
-@unittest.skipIf(sync_playwright is None, 'Playwright is unavailable')
+@page_fixture.skip_without_playwright
 class TestWorkflowPage(unittest.TestCase):
     def test_finishing_workflow_and_audio_playback(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -35,9 +30,8 @@ class TestWorkflowPage(unittest.TestCase):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             errors, dialogs = [], []
             try:
-                with sync_playwright() as pw:
-                    browser = pw.chromium.launch(executable_path=os.environ.get('VT_CHROMIUM') or None)
-                    page = browser.new_page(viewport={'width': 1600, 'height': 1000})
+                with page_fixture.browser_context(viewport={'width': 1600, 'height': 1000}) as context:
+                    page = context.new_page()
                     page.on('pageerror', lambda e: errors.append(str(e)))
                     page.on('dialog', lambda d: (dialogs.append(d.message), d.accept()))
                     page.goto(f'http://127.0.0.1:{server.server_address[1]}/?token={server.token}')
@@ -106,7 +100,6 @@ class TestWorkflowPage(unittest.TestCase):
                     page.evaluate("$('phrase-audio').pause(); tab('pattern'); lvPlay(0,0)")
                     page.wait_for_function('LV.playing && LV.pos && LV.pos.row > 0', timeout=10000)
                     page.evaluate('lvStop()')
-                    browser.close()
                 self.assertEqual(errors, [])
                 self.assertTrue(all('External reload:' in d for d in dialogs), dialogs)
             finally:
@@ -120,9 +113,9 @@ class TestWorkflowPage(unittest.TestCase):
                 st.close()
 
 
-@unittest.skipIf(sync_playwright is None, 'Playwright is unavailable')
+@page_fixture.skip_without_playwright
 class TestNativeMidiPage(unittest.TestCase):
-    page = page_fixture.TestRelease100Page.page
+    page = staticmethod(page_fixture.open_page)
 
     def song(self, unsupported=False):
         from tests.test_tablature_sync import score_song

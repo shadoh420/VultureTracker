@@ -1,11 +1,13 @@
 """Real rehearsal controls, shared by source and final executable checks."""
 import json
 import unittest
+from tests.page_fixture import skip_without_playwright
 from tests import test_tablature_page as helpers
 from tests.test_repeat_rehearsal import repeat_song
 from vulturetracker import api
 
 
+@skip_without_playwright
 class TestRepeatRehearsalPage(unittest.TestCase):
     muted_page = helpers.TestTablaturePage.muted_page
     page = helpers.TestTablaturePage.page
