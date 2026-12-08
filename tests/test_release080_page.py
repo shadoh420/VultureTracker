@@ -8,17 +8,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-try:
-    from playwright.sync_api import sync_playwright
-except ImportError:  # pragma: no cover
-    sync_playwright = None
+from tests import page_fixture
 from vulturetracker import gui
 from vulturetracker.server import Handler, _Server
 from vulturetracker.wavload import write_wav
 from tests.test_gui import SONG_BLOCK, sine, RATE
 
 
-@unittest.skipIf(sync_playwright is None, 'playwright not installed')
+@page_fixture.skip_without_playwright
 class TestRelease080Page(unittest.TestCase):
     def test_tryout_keys_stay_out_of_the_pattern_tab_and_new_song_waits_for_edits(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(gui, 'remember_song'):
@@ -36,9 +33,8 @@ class TestRelease080Page(unittest.TestCase):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             errors = []
             try:
-                with sync_playwright() as pw:
-                    browser = pw.chromium.launch(executable_path=os.environ.get('VT_CHROMIUM') or None)
-                    page = browser.new_page(viewport={'width': 1700, 'height': 1100})
+                with page_fixture.browser_context(viewport={'width': 1700, 'height': 1100}) as context:
+                    page = context.new_page()
                     page.on('pageerror', lambda e: errors.append(str(e)))
                     page.goto(f'http://127.0.0.1:{server.server_address[1]}/?token={server.token}')
                     page.wait_for_function('S?.song?.facts && PAT.rows && S.candidates.length===2')
@@ -65,10 +61,7 @@ class TestRelease080Page(unittest.TestCase):
                     fresh = folder / 'fresh.yaml'
                     page.evaluate("""(p)=>{setEdit(true);EDQ.chain=EDQ.chain.then(()=>new Promise(r=>setTimeout(r,800)));
                         patEdit([{row:1,ch:0,cell:'G-5 01 ... ...'}]);$('newpath').value=p;$('newtemplate').value='';newSong()}""", str(fresh))
-                    for _ in range(200):
-                        if Handler.state is not first and page.evaluate('!EDQ.n'):
-                            break
-                        time.sleep(0.05)
+                    page.wait_for_function("S?.song?.path?.endsWith('fresh.yaml') && PAT.rows?.length === 64 && !EDQ.n", timeout=15000)
                     new = Handler.state
                     self.assertIsNot(new, first)
                     self.assertEqual(first.mod.patterns[0].rows[1][0].note, 67)
@@ -91,7 +84,6 @@ class TestRelease080Page(unittest.TestCase):
                     page.keyboard.press('z')
                     page.wait_for_function("!EDQ.n && PAT.rows[7][0].startsWith('C-0')")
                     self.assertEqual(errors, [])
-                    browser.close()
             finally:
                 server.shutdown()
                 server.server_close()
@@ -113,9 +105,8 @@ class TestRelease080Page(unittest.TestCase):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             errors = []
             try:
-                with sync_playwright() as pw:
-                    browser = pw.chromium.launch(executable_path=os.environ.get('VT_CHROMIUM') or None)
-                    page = browser.new_page(viewport={'width': 1180, 'height': 720})  # #app's minimum width
+                with page_fixture.browser_context(viewport={'width': 1180, 'height': 720}) as context:  # #app's minimum width
+                    page = context.new_page()
                     page.on('pageerror', lambda e: errors.append(str(e)))
                     page.goto(f'http://127.0.0.1:{server.server_address[1]}/?token={server.token}')
                     page.wait_for_function('S?.song?.facts && PAT.rows')
@@ -145,11 +136,7 @@ class TestRelease080Page(unittest.TestCase):
                     page.wait_for_function("!EDQ.n && PAT.rows[0][0].startsWith('...')")
                     # AMPLIFY 0 % gives v00 (row 2, channel B: C-5 02 with no volume)
                     page.evaluate("setCursor(0,2,1,2);$('sel-amp').value='0';selAmplify()")
-                    page.wait_for_function("!EDQ.n && PAT.rows[2][1].includes('v00')")
-                    for _ in range(100):
-                        if st.mod.patterns[0].rows[0][0].note is None and st.mod.patterns[0].rows[2][1].volcmd == 0:
-                            break
-                        time.sleep(0.05)
+                    page.wait_for_function("!EDQ.n && PAT.key !== null && PAT.rows[2][1].includes('v00')")
                     self.assertIsNone(st.mod.patterns[0].rows[0][0].note)
                     self.assertEqual(st.mod.patterns[0].rows[2][1].volcmd, 0)
                     # a pan typed as S shows S
@@ -166,29 +153,20 @@ class TestRelease080Page(unittest.TestCase):
                     page.evaluate("""document.dispatchEvent(new KeyboardEvent('keydown',{key:'@',code:'KeyV',ctrlKey:true,altKey:true,
                         bubbles:true,cancelable:true}))""")
                     notes = lambda pat, ch: [st.mod.patterns[pat].rows[r][ch].note for r in range(4)]  # noqa: E731
-                    for _ in range(100):
-                        if notes(0, 1) == [60, None, None, 60]:
-                            break
-                        time.sleep(0.05)
+                    page.wait_for_function("!EDQ.n && PAT.key !== null && PAT.rows[0][1].startsWith('C-5') && PAT.rows[3][1].startsWith('C-5')")
                     self.assertEqual(notes(0, 1), [60, None, None, 60])
                     # Shift+V outside the note column: OpenMPT's Paste Flood, down to the pattern's end
                     page.evaluate("setCursor(0,0,1,2)")
                     page.evaluate("""document.dispatchEvent(new KeyboardEvent('keydown',{key:'V',code:'KeyV',shiftKey:true,
                         bubbles:true,cancelable:true}))""")
-                    for _ in range(100):
-                        if notes(0, 1) == [60] * 4:
-                            break
-                        time.sleep(0.05)
+                    page.wait_for_function("!EDQ.n && PAT.key !== null && PAT.rows.every(r => r[1].startsWith('C-5'))")
                     self.assertEqual(notes(0, 1), [60] * 4)
                     # Ctrl+5 selects the pattern, Ctrl+I puts the INS instrument (01) on every note in it
                     page.evaluate("$('lv-ins').value='0'")
                     for key in ('5', 'i'):
                         page.evaluate(f"""document.dispatchEvent(new KeyboardEvent('keydown',{{key:'{key}',ctrlKey:true,bubbles:true,
                             cancelable:true}}))""")
-                    for _ in range(100):
-                        if all(st.mod.patterns[0].rows[r][1].instrument == 1 for r in range(4)):
-                            break
-                        time.sleep(0.05)
+                    page.wait_for_function("!EDQ.n && PAT.key !== null && PAT.rows.every(r => r[1].startsWith('C-5 01'))")
                     self.assertEqual([st.mod.patterns[0].rows[r][1].instrument for r in range(4)], [1] * 4)
                     # Enter keeps the volume field under the cursor, Space (edit mode) writes it at the cursor, a row on
                     page.evaluate("SEL=null;setEdit(true);setCursor(0,2,1,2)")
@@ -200,28 +178,21 @@ class TestRelease080Page(unittest.TestCase):
                     # OVERFLOW: a paste past the pattern's end goes on in the next order's pattern (p2), one undo step
                     page.evaluate("""setEdit(false);$('sel-over').checked=true;CLIP={rows:[[{n:'D-5',i:'02'}],[{n:'E-5',i:'02'}]]};
                         setCursor(0,3,1,0);selPaste(false)""")
-                    for _ in range(100):
-                        if st.mod.patterns[1].rows[0][1].note == 64:
-                            break
-                        time.sleep(0.05)
+                    page.wait_for_function("!EDQ.n && PAT.key !== null && PAT.rows[3][1].startsWith('D-5')")
                     self.assertEqual((st.mod.patterns[0].rows[3][1].note, st.mod.patterns[1].rows[0][1].note), (62, 64))
                     page.evaluate("$('sel-over').checked=false")
                     # MIDI velocity to the volume column on OpenMPT's curve
                     self.assertEqual(page.evaluate("[32,64,96,127].map(velVol)"), [4, 17, 37, 64])
                     # TRIM HISTORY with the keep field emptied keeps every undo step (it read as 0 and cleared them)
-                    steps, said = len(st.history), []
-                    page.once('dialog', lambda d: (said.append(d.message), d.dismiss()))
+                    steps = len(st.history)
                     page.click('[data-t="project"]')
                     page.fill('#history-keep', '')
-                    page.click('text=TRIM HISTORY')
-                    for _ in range(100):
-                        if said:
-                            break
-                        page.wait_for_timeout(50)
-                    self.assertIn('how many', said[0])
+                    page.once('dialog', lambda d: d.dismiss())
+                    with page.expect_event('dialog') as dlg:
+                        page.click('text=TRIM HISTORY')
+                    self.assertIn('how many', dlg.value.message)
                     self.assertEqual(len(st.history), steps)
                     self.assertEqual(errors, [])
-                    browser.close()
             finally:
                 server.shutdown()
                 server.server_close()

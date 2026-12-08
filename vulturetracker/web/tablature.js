@@ -1010,6 +1010,554 @@
       shared.effectBands.push(band);
     }
   }
+  function renderPianoPanel(ctx) {
+    const {piano, pianoKeys, pk, host, allBeats, entryRefusal} = ctx;
+    if (!piano.open || ctx.destroyed) return;
+    const view = ctx.view, track = ctx.track, voice = ctx.voice, at = ctx.at,
+      busy = ctx.busy, rawSelected = ctx.rawSelected, ambiguousSelection = ctx.ambiguousSelection,
+      playhead = ctx.playhead, boardPrefs = ctx.boardPrefs, boardPending = ctx.boardPending,
+      boardPlayback = ctx.boardPlayback, pianoFocus = ctx.pianoFocus;
+    const t = ctx.spec(), drums = isPercussion(t), playing = !!(playhead || host.isPlaying?.());
+    const cohort = playing ? (boardPlayback || []).filter(b => b.track === track) : view ? allBeats().filter(b => b.track === track && cmp(b.at, at) === 0) : [];
+    const key = JSON.stringify([t, cohort, boardPrefs.root, boardPrefs.scale, track, voice, at, playing, busy, boardPending,
+      !!rawSelected, ambiguousSelection, view?.editable, view?.native, pk('mode').value]);
+    if (key === ctx.pianoKey) return; ctx.pianoKey = key;
+    const focused = pianoKeys.contains(document.activeElement);
+    pianoKeys.replaceChildren(); pianoKeys.classList.toggle('drums', drums);
+    pk('context').textContent = t ? `${t.name || track} · Voice ${voice + 1} · ${at.join('/')} · ${drums ? 'Drum keys 1–100' : 'Concert pitch includes capo'}` : 'Choose a native track.';
+    if (!t || !view?.native) return;
+    const blocked = !!entryRefusal() || (!view.editable && pk('mode').value !== 'audition');
+    const mask = scaleCatalogue[boardPrefs.scale]?.[1] || 0, fifths = scaleFifths(mask, boardPrefs.root);
+    let white = 0;
+    for (let pitch = drums ? 1 : 0; pitch <= (drums ? 100 : 119); pitch++) {
+      const sharp = [1,3,6,8,10].includes(pitch % 12), label = spellingText(keySpelling(pitch, fifths));
+      const name = drums ? `Drum key ${pitch}` : `${label} (${pitch})`;
+      const button = text('button', drums ? String(pitch) : `${label}${pitch % 12 === 0 ? pitch / 12 : ''}`);
+      button.type = 'button'; button.dataset.pianoPitch = pitch; button.title = name; button.setAttribute('aria-label', name);
+      button.tabIndex = pitch === pianoFocus ? 0 : -1; button.setAttribute('aria-disabled', String(blocked));
+      const voices = cohort.filter(b => b.notes.some(n => n.pitch === pitch)).map(b => b.voice);
+      button.dataset.voices = voices.join(','); button.setAttribute('aria-pressed', String(!!voices.length));
+      button.dataset.scale = String(!drums && scaleHas(mask, rootPitch(boardPrefs.root), pitch));
+      if (!drums) { button.className = sharp ? 'sharp' : 'natural'; button.style.left = (sharp ? white * 38 - 12 : white++ * 38) + 'px'; }
+      pianoKeys.append(button);
+    }
+    pianoKeys.style.width = drums ? '' : white * 38 + 'px';
+    if (focused) pianoKeys.querySelector('[tabindex="0"]')?.focus({preventScroll: true});
+  }
+  function renderFretboardPanel(ctx) {
+    const {board, boardSvg, fb, host, allBeats, boardRefusal, current, occurrence, pitchName} = ctx;
+    if (!board.open || ctx.destroyed) return;
+    const view = ctx.view, track = ctx.track, voice = ctx.voice, at = ctx.at, string = ctx.string,
+      busy = ctx.busy, rawSelected = ctx.rawSelected, ambiguousSelection = ctx.ambiguousSelection,
+      playhead = ctx.playhead, boardPrefs = ctx.boardPrefs, boardPending = ctx.boardPending,
+      boardPlayback = ctx.boardPlayback;
+    const t = ctx.spec(), drums = isPercussion(t), playing = !!(playhead || host.isPlaying?.());
+    const cohort = playing ? (boardPlayback || []).filter(b => b.track === track) : view ? allBeats().filter(b => b.track === track && cmp(b.at, at) === 0) : [];
+    const key = JSON.stringify([t, cohort, boardPrefs, fb('mode').value, track, voice, at, string, playing, busy, boardPending, !!rawSelected, ambiguousSelection, view?.native, view?.editable]);
+    if (key === ctx.boardKey) return; ctx.boardKey = key;
+    const focused = boardSvg.contains(document.activeElement) ? document.activeElement.dataset : null;
+    const focusString = Number(focused?.fbString || string), focusFret = Number(focused?.fbFret || (view && current()?.notes.find(n => n.string === string)?.fret) || 0);
+    boardSvg.replaceChildren();
+    for (const name of ['root', 'scale', 'noteText', 'scaleText']) fb(name).disabled = !t || drums;
+    if (!t || drums || !view?.native) {
+      fb('context').textContent = drums ? 'Percussion uses the native lane/key controls; pitched scales and frets do not apply.' : 'Set up a native pitched track to use the fretboard.';
+      return;
+    }
+    fb('context').textContent = `${t.name || track} · tuning ${isPercussion(t) ? 'drum lanes' : t.tuning.map(pitchName).join(' ')} · capo ${t.capo || 0} · ${playing ? 'Playing (entry paused)' : `Voice ${voice + 1} · ${occurrence()} · ${at.join('/')}`}`;
+    const max = t.max_fret ?? 29, step = 48, margin = 56, spacing = boardPrefs.spacing, height = 48 + spacing * t.tuning.length;
+    const width = margin + step * (max + 1), x = f => margin + step * ((boardPrefs.direction === 'left' ? max - f : f) + .5);
+    const contrast = color => color.slice(1).match(/../g).reduce((sum, value) => sum + parseInt(value, 16), 0) > 384 ? '#000000' : '#ffffff';
+    const element = (tag, attrs, value, parent = boardSvg) => {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      if (value != null) el.textContent = value; parent.append(el); return el;
+    };
+    boardSvg.setAttribute('viewBox', `0 0 ${width} ${height}`); boardSvg.style.width = width + 'px'; boardSvg.style.height = height + 'px';
+    boardSvg.style.background = boardPrefs.background; boardSvg.style.fontFamily = boardPrefs.font;
+    boardSvg.style.fontSize = boardPrefs.size + 'px'; boardSvg.style.fontWeight = boardPrefs.bold ? 'bold' : 'normal';
+    boardSvg.style.fontStyle = boardPrefs.italic ? 'italic' : 'normal';
+    const mask = scaleCatalogue[boardPrefs.scale]?.[1] || 0, rootPitchClass = rootPitch(boardPrefs.root), fifths = scaleFifths(mask, boardPrefs.root);
+    for (let f = 0; f <= max; f++) {
+      element('text', {x: x(f), y: 18, fill: boardPrefs.strings, 'text-anchor': 'middle'}, f);
+      if (f) element('line', {x1: x(f) + (boardPrefs.direction === 'left' ? -step/2 : step/2),
+        x2: x(f) + (boardPrefs.direction === 'left' ? -step/2 : step/2), y1: 24, y2: height - 12, stroke: boardPrefs.strings});
+      if ([0, 3, 5, 7, 9].includes(f % 12) && f > 0)
+        element('text', {x: x(f), y: height - 3, fill: boardPrefs.points, 'text-anchor': 'middle'}, f % 12 === 0 ? '••' : '•');
+    }
+    t.tuning.forEach((open, i) => {
+      const y = 32 + spacing * (i + .5), s = i + 1;
+      element('text', {x: 4, y: y + 4, fill: boardPrefs.strings}, s);
+      element('line', {x1: margin, x2: width, y1: y, y2: y, stroke: boardPrefs.strings});
+      for (let f = 0; f <= max; f++) {
+        const pitch = open + (t.capo || 0) + f, matches = cohort.flatMap(b => b.notes.filter(n => n.string === s && n.fret === f).map(n => ({b, n})));
+        const selected = matches.find(m => m.b.voice === voice) || matches[0], inScale = scaleHas(mask, rootPitchClass, pitch);
+        const enabled = pitch >= 0 && pitch <= 127, active = !playing && s === string && selected?.b.voice === voice;
+        const name = spellingText(selected?.n.spelling || keySpelling(pitch, selected ? t.key?.fifths : fifths));
+        const g = element('g', {'data-fb-string': s, 'data-fb-fret': f, 'data-pitch': pitch, 'data-scale': inScale,
+          'data-voices': matches.map(m => m.b.voice).join(','), role: 'button', tabindex: s === focusString && f === focusFret ? 0 : -1,
+          'aria-label': `String ${s}, fret ${f}, ${name}, pitch ${pitch}${matches.length ? ', voice ' + matches.map(m => m.b.voice + 1).join(' and ') : ''}`,
+          'aria-pressed': !!selected, 'aria-disabled': !enabled || !!boardRefusal() || fb('mode').value === 'edit' && !view.editable});
+        element('rect', {x: x(f) - step/2 + 1, y: y - spacing/2, width: step-2, height: spacing, fill: 'transparent',
+          stroke: active ? '#69ceb4' : 'transparent', 'stroke-width': 2}, null, g);
+        if (selected || inScale) {
+          const color = selected ? boardPrefs.notes : boardPrefs.scaleColor;
+          element('ellipse', {cx: x(f), cy: y, rx: Math.min(21, spacing/2-1), ry: spacing/2-2, fill: color,
+            stroke: selected && inScale ? boardPrefs.scaleColor : color, 'stroke-width': selected && inScale ? 3 : 1}, null, g);
+          if (selected ? boardPrefs.noteText : boardPrefs.scaleText)
+            element('text', {x: x(f), y: y + boardPrefs.size * .35, fill: contrast(color), 'text-anchor': 'middle'}, name, g);
+        }
+        element('title', {}, `String ${s} · fret ${f} · concert ${name} (${pitch})`, g);
+      }
+    });
+    if (focused) boardSvg.querySelector(`[data-fb-string="${focusString}"][data-fb-fret="${focusFret}"]`)?.focus({preventScroll: true});
+  }
+  function createScoreModalControllers(ctx) {
+    const {root, ui, listen, host, current, noteRange, rangeNotes, selectedGroups, commit, commandBeats, closePanel, status} = ctx;
+    let curveTarget = null, chordTarget = null, chordEntryVelocity = 95;
+    let chordLibrary = null, libraryBusy = false;
+    let chordRecognition = null, recognitionToken = 0;
+    let chordGeneration = null, generationToken = 0;
+    let lyricsTarget = null;
+    function readChordDiagram() {
+      const name = ui('chord-name').value, first_fret = Number(ui('chord-first').value), max = chordTarget.maxFret;
+      if ([...name].length > 4096) throw new Error('Chord name must be at most 4096 characters.');
+      if (!ui('chord-first').value.trim() || !Number.isInteger(first_fret) || first_fret < 0 || first_fret > max)
+        throw new Error(`First fret must be an integer from 0 to ${max}.`);
+      const frets = [...ui('chord-strings').querySelectorAll('input')].sort((a, b) => +a.dataset.chordString - +b.dataset.chordString).map(input => {
+        const value = input.value.trim();
+        if (!/^(?:x|-1|0|[1-9]\d*)$/i.test(value)) throw new Error(`String ${input.dataset.chordString}: enter X, 0, or an absolute fret.`);
+        const fret = /^x$/i.test(value) ? -1 : Number(value);
+        if (fret > max) throw new Error(`String ${input.dataset.chordString}: maximum fret is ${max}.`);
+        return fret;
+      });
+      const chord = {name, first_fret, frets}, first = chordFirstFret(chord);
+      if (frets.some(f => f > 0 && (f < first || f > first + 4))) throw new Error(`Positive frets must fit the five-fret window ${first}–${first + 4}.`);
+      return chord;
+    }
+    function lyricsControls() {
+      root.querySelector('[data-action="lyrics"]').disabled = ctx.busy || !ctx.spec() || !ctx.view?.native;
+      const disabled = ctx.busy || !lyricsTarget || !ctx.view?.editable || !ctx.view?.native || !!host.isPlaying?.();
+      ui('lyrics-apply').disabled = disabled;
+      root.querySelector('[data-action="lyrics-remove"]').disabled = disabled;
+      ui('lyrics-map').textContent = (ctx.view?.lyrics?.errors || []).filter(e => e.track === (lyricsTarget?.track || ctx.track))
+        .map(e => e.message).join(' · ');
+    }
+    function openLyrics() {
+      if (ctx.busy || !ctx.spec() || !ctx.view?.native) return;
+      const saved = ctx.spec().lyrics;
+      lyricsTarget = {song: ctx.view.song, revision: ctx.view.revision, track: ctx.track, rawText: saved?.text ?? '', textEdited: false};
+      ui('lyrics-target').textContent = `Lyrics · ${ctx.spec().name || ctx.track} (${ctx.track})`;
+      ui('lyrics-from').value = saved?.from_measure ?? 1;
+      ui('lyrics-text').value = lyricsTarget.rawText;
+      ui('lyrics-status').textContent = '';
+      root.querySelector('.vt-tab-lyrics').hidden = false; lyricsControls(); ui('lyrics-text').focus();
+    }
+    function closeLyrics() { closePanel('lyrics'); }
+    async function saveLyrics(remove = false) {
+      if (!lyricsTarget || ctx.busy) return;
+      const target = lyricsTarget;
+      if (target.song !== ctx.view.song || target.revision !== ctx.view.revision || target.track !== ctx.track)
+        return ui('lyrics-status').textContent = 'The song, track or revision changed. Reopen Lyrics before saving.';
+      if (host.isPlaying?.()) return ui('lyrics-status').textContent = 'Stop playback before saving or removing lyrics.';
+      try {
+        const value = clone(ctx.view.score.tracks[target.track]);
+        if (remove) delete value.lyrics;
+        else {
+          const input = ui('lyrics-from').value.trim(), from_measure = Number(input);
+          if (!input || !Number.isInteger(from_measure) || from_measure < 1 || from_measure > 2147483647)
+            throw new Error('Starting measure must be an integer from 1 to 2147483647.');
+          const raw = target.textEdited ? ui('lyrics-text').value : target.rawText;
+          if ([...raw].length > 65536) throw new Error('Lyrics must be at most 65536 characters; no text was truncated.');
+          value.lyrics = {from_measure, text: raw};
+        }
+        const saved = await commit({op: 'track_set', track: target.track, value});
+        if (!ctx.destroyed && lyricsTarget === target) {
+          if (saved) closeLyrics();
+          else ui('lyrics-status').textContent = root.querySelector('.vt-tab-status').textContent;
+        }
+      } catch (e) { if (!ctx.destroyed && lyricsTarget === target) ui('lyrics-status').textContent = e.message; }
+    }
+    listen(ui('lyrics-text'), 'input', () => { if (lyricsTarget) lyricsTarget.textEdited = true; });
+    listen(root.querySelector('.vt-tab-lyrics'), 'submit', e => { e.preventDefault(); saveLyrics(); });
+    function drawChordDiagram() {
+      const preview = ui('chord-preview'); preview.replaceChildren();
+      ui('chord-notes-preview').textContent = ''; ui('chord-ties-preview').textContent = '';
+      try {
+        const chord = readChordDiagram(), first = chordFirstFret(chord);
+        drawChordShape(preview, chord);
+        ui('chord-status').textContent = chord.first_fret ? '' : `Automatic display starts at fret ${first}; the saved first fret remains 0.`;
+        const impact = chordNoteImpact(ctx.view, chordTarget.pattern, chordTarget.beat, chord), b = impact.beat;
+        const w = b.written, tuple = w.tuplet || [1, 1], trackSpec = ctx.view.score.tracks[b.track];
+        const other = impact.affected.map(n => `voice ${n.voice + 1} string ${n.string} (${n.id})`).join(', ') || 'none';
+        const action = impact.noOp ? 'The whole beat already rests: all-X replacement makes no change.' :
+          `Replaces all ${b.notes.length} notes and their effects in this voice with ${impact.strings.length} fresh notes from the frets${impact.strings.length ? '' : ' (clears the voice)'}.`;
+        ui('chord-notes-preview').textContent = `Target: ${trackSpec.name || b.track}, voice ${b.voice + 1} · ` +
+          `preserve duration 1/${w.value}${w.dots ? `, ${w.dots} dot(s)` : ''}${tuple[0] !== tuple[1] ? `, tuplet ${tuple.join(':')}` : ''} · ` +
+          `track instrument ${trackSpec.instrument} · pattern ${chordTarget.pattern}: ${impact.uses} affected occurrence(s). ` +
+          `${action} Other-voice notes removed at this onset: ${other}. Entry velocity applies to every new note; 0 means silent attacks. ` +
+          'Per-note instrument overrides are replaced by the track instrument.' +
+          (impact.unresolved.length ? ` Cannot resolve other-voice strings: ${impact.unresolved.map(n => n.id).join(', ')}; replacement will be refused.` : '');
+        ui('chord-ties-preview').textContent = impact.ties.length ?
+          `${impact.ties.length} affected tie(s): ${impact.ties.map(t => `${t.from.occurrence}/${t.from.note} → ${t.to.occurrence}/${t.to.note}`).join('; ')}. Replacement refuses unless Remove ties is checked.` :
+          'No ties touch the replaced notes.';
+      } catch (e) { ui('chord-status').textContent = e.message; }
+    }
+    function openChordDiagram() {
+      const b = current(); if (!b || ctx.busy || ctx.rawSelected || !ctx.view?.native || !ctx.view.editable) return;
+      chordTarget = {song: ctx.view.song, revision: ctx.view.revision, pattern: ctx.view.pattern, beat: b.id,
+        maxFret: ctx.spec().max_fret ?? 29, strings: ctx.spec().tuning.length, track: ctx.track};
+      invalidateChordRecognition();
+      invalidateChordGeneration(); generatorTheoryControls();
+      root.querySelector('[data-gen="max_fret"]').placeholder = `Default ${Math.min(15, chordTarget.maxFret)}`;
+      const chord = b.chord || {name: '', first_fret: 0, frets: ctx.spec().tuning.map(() => -1)};
+      ui('chord-velocity').value = chordEntryVelocity; ui('chord-remove-ties').checked = false;
+      ui('chord-name').value = chord.name; ui('chord-first').value = chord.first_fret; ui('chord-first').max = chordTarget.maxFret;
+      ui('chord-strings').replaceChildren();
+      for (let i = chord.frets.length - 1; i >= 0; i--) {
+        const label = text('label', `String ${i + 1}`), input = document.createElement('input');
+        label.style.flexDirection = 'column'; input.dataset.chordString = i + 1; input.size = 3; input.style.width = '48px';
+        input.setAttribute('aria-label', `String ${i + 1} diagram fret, X muted, 0 open`); input.value = chord.frets[i] < 0 ? 'X' : chord.frets[i];
+        label.append(input); ui('chord-strings').append(label);
+      }
+      root.querySelector('.vt-tab-chord').hidden = false; drawChordDiagram(); ui('chord-name').focus();
+      ui('library-name').value = chord.name; libraryControls();
+      if (ui('chord-library').open) refreshChordLibrary();
+    }
+    async function applyChordDiagram(remove = false) {
+      if (!chordTarget || ctx.busy) return;
+      if (chordTarget.song !== ctx.view.song || chordTarget.revision !== ctx.view.revision)
+        return ui('chord-status').textContent = 'The song changed while this diagram was open. Reopen it before saving.';
+      try {
+        const beat = clone(ctx.view.score.patterns[chordTarget.pattern].beats.find(b => b.id === chordTarget.beat));
+        beat.chord = remove ? null : readChordDiagram();
+        if (await commit({op: 'beat_set', pattern: chordTarget.pattern, beat})) closeChordDiagram();
+      } catch (e) { ui('chord-status').textContent = e.message; }
+    }
+    async function replaceChordNotes() {
+      if (!chordTarget || ctx.busy) return;
+      if (chordTarget.song !== ctx.view.song || chordTarget.revision !== ctx.view.revision)
+        return ui('chord-status').textContent = 'The song changed while this diagram was open. Reopen it before saving.';
+      try {
+        const chord = readChordDiagram(), value = ui('chord-velocity').value.trim(), velocity = Number(value);
+        if (!value || !Number.isInteger(velocity) || velocity < 0 || velocity > 127)
+          throw new Error('Entry velocity must be an integer from 0 to 127; 0 means silent attacks.');
+        chordEntryVelocity = velocity;
+        if (await commit({op: 'chord_notes', pattern: chordTarget.pattern, beat: chordTarget.beat, chord, velocity,
+          remove_ties: ui('chord-remove-ties').checked})) closeChordDiagram();
+        else ui('chord-status').textContent = root.querySelector('.vt-tab-status').textContent;
+      } catch (e) { ui('chord-status').textContent = e.message; }
+    }
+    function closeChordDiagram() {
+      closePanel('chord');
+    }
+    const gen = name => root.querySelector(`[data-gen="${name}"]`);
+    function generatorTheoryControls() {
+      const restricted = ['dim', 'dim7', 'aug', '5'].includes(gen('quality').value);
+      gen('extension').disabled = restricted; if (restricted) gen('extension').value = '0';
+      gen('add').disabled = restricted || gen('extension').value === '0'; if (gen('add').disabled) gen('add').checked = false;
+      const disabled = {extension_shift: restricted || gen('extension').value === '0',
+        fifth_shift: ['dim','dim7','aug'].includes(gen('quality').value),
+        ninth_shift: restricted || +gen('extension').value < 11 || gen('add').checked,
+        eleventh_shift: restricted || +gen('extension').value < 13 || gen('add').checked};
+      for (const [key, off] of Object.entries(disabled)) { gen(key).disabled = off; if (off) gen(key).value = '0'; }
+    }
+    function generatorSettings() {
+      const integer = (key, min, max, blank = false) => {
+        const value = gen(key).value.trim();
+        if (blank && !value) return null;
+        const n = Number(value);
+        if (!value || !Number.isInteger(n) || n < min || n > max) throw new Error(`${gen(key).getAttribute('aria-label')} must be an integer from ${min} to ${max}.`);
+        return n;
+      };
+      const spec = {root: +gen('root').value, quality: gen('quality').value, bass: +(gen('bass').value || gen('root').value),
+        extension: +gen('extension').value, add: gen('add').checked, sharp: gen('sharp').value === 'true'};
+      for (const key of ['extension_shift','fifth_shift','ninth_shift','eleventh_shift']) spec[key] = +gen(key).value;
+      return {spec, profile: gen('profile').value, min_fret: integer('min_fret',0,15),
+        max_fret: integer('max_fret',0,25,true), open_strings: gen('open_strings').checked, count: integer('count',1,100)};
+    }
+    function invalidateChordGeneration() {
+      generationToken++; chordGeneration = null; ui('generated-chords').replaceChildren();
+      root.querySelector('[data-action="chord-generate"]').disabled = false;
+      ui('generation-status').textContent = 'Generate shapes, then select one to copy into the draft.';
+    }
+    function generationCurrent(request) {
+      if (!chordTarget || chordTarget !== request.target || ctx.view.song !== request.song || ctx.view.revision !== request.revision) return false;
+      try { return JSON.stringify(generatorSettings()) === request.settings; } catch (_) { return false; }
+    }
+    async function generateChordShapes() {
+      if (!chordTarget) return;
+      if (chordTarget.song !== ctx.view.song || chordTarget.revision !== ctx.view.revision)
+        return ui('generation-status').textContent = 'The song changed. Reopen the diagram before generating shapes.';
+      let token;
+      try {
+        const settings = generatorSettings(); invalidateChordGeneration(); token = generationToken;
+        const request = {target: chordTarget, song: ctx.view.song, revision: ctx.view.revision, settings: JSON.stringify(settings)};
+        root.querySelector('[data-action="chord-generate"]').disabled = true;
+        ui('generation-status').textContent = 'Generating shapes…';
+        const response = await fetch('/api/chord_generate', {method: 'POST', headers: {'content-type': 'application/json'},
+          body: JSON.stringify({revision: request.revision, track: request.target.track, ...settings})});
+        const result = await response.json();
+        if (ctx.destroyed || token !== generationToken) return;
+        if (!generationCurrent(request)) return invalidateChordGeneration();
+        if (!response.ok || result.error) throw new Error(result.error || `Generation failed (${response.status}).`);
+        if (result.revision !== request.revision || result.track !== request.target.track) throw new Error('Generation context changed. Generate again.');
+        chordGeneration = {request, chords: result.chords};
+        ui('generated-chords').replaceChildren(...result.chords.map((chord, index) => {
+          const button = text('button', `${index + 1}. ${chord.name}`); button.type = 'button';
+          button.dataset.generatedIndex = index; button.setAttribute('aria-pressed', 'false');
+          button.setAttribute('aria-label', `Shape ${index + 1}: ${chord.name}, strings 1 to ${chord.frets.length}: ${chord.frets.map(f=>f<0?'X':f).join(', ')}`);
+          button.style.cssText = 'display:flex;flex-direction:column;align-items:center';
+          const svg = document.createElementNS('http://www.w3.org/2000/svg','svg'); svg.setAttribute('aria-hidden','true');
+          drawChordShape(svg, chord); svg.style.cssText = 'width:150px;height:135px;max-width:100%'; button.append(svg); return button;
+        }));
+        ui('generation-status').textContent = result.chords.length ?
+          `${result.chords.length} shape(s), in source order · ${result.settings.profile} · frets ${result.settings.min_fret}–${result.settings.max_fret}. Select a shape to load only the draft.` :
+          'No shapes found for these settings. Try another range or chord; the draft is unchanged.';
+      } catch (e) { if (!ctx.destroyed && (token == null || token === generationToken)) ui('generation-status').textContent = e.message; }
+      finally { if (!ctx.destroyed && token === generationToken) root.querySelector('[data-action="chord-generate"]').disabled = false; }
+    }
+    listen(ui('generated-chords'), 'click', e => {
+      const button = e.target.closest('[data-generated-index]'); if (!button) return;
+      if (!chordGeneration || !generationCurrent(chordGeneration.request)) {
+        invalidateChordGeneration(); ui('generation-status').textContent = 'The song or generator settings changed. Generate shapes again.'; return;
+      }
+      const chord = clone(chordGeneration.chords[+button.dataset.generatedIndex]);
+      ui('chord-name').value = chord.name; ui('chord-first').value = chord.first_fret;
+      for (const input of ui('chord-strings').querySelectorAll('input')) {
+        const fret = chord.frets[+input.dataset.chordString-1]; input.value = fret < 0 ? 'X' : fret;
+      }
+      for (const b of ui('generated-chords').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === button));
+      invalidateChordRecognition(); drawChordDiagram();
+      ui('generation-status').textContent = 'Shape copied into the draft. Apply annotation, replace voice notes, or save to the library explicitly.';
+    });
+    function invalidateChordRecognition() {
+      recognitionToken++; chordRecognition = null;
+      const option = text('option', 'Recognize names first'); option.value = '';
+      ui('recognized-name').replaceChildren(option);
+      root.querySelector('[data-action="chord-recognize"]').disabled = false;
+      root.querySelector('[data-action="recognition-apply"]').disabled = true;
+      ui('recognition-status').textContent = 'Recognition suggests names from the current fret shape and track tuning without capo. Apply a proposed name explicitly.';
+    }
+    function recognitionCurrent(request) {
+      if (!chordTarget || chordTarget !== request.target || ctx.view.song !== request.song || ctx.view.revision !== request.revision ||
+          ui('recognition-spelling').value !== request.spelling) return false;
+      try { return JSON.stringify(readChordDiagram()) === request.diagram; } catch (_) { return false; }
+    }
+    async function recognizeChordNames() {
+      if (!chordTarget) return;
+      if (chordTarget.song !== ctx.view.song || chordTarget.revision !== ctx.view.revision)
+        return ui('recognition-status').textContent = 'The song changed. Reopen the diagram before recognizing names.';
+      let token;
+      try {
+        const chord = readChordDiagram();
+        invalidateChordRecognition(); token = recognitionToken;
+        const request = {target: chordTarget, song: ctx.view.song, revision: ctx.view.revision,
+          spelling: ui('recognition-spelling').value, diagram: JSON.stringify(chord)};
+        root.querySelector('[data-action="chord-recognize"]').disabled = true;
+        ui('recognition-status').textContent = 'Recognizing names…';
+        const response = await fetch('/api/chord_recognize', {method: 'POST', headers: {'content-type': 'application/json'},
+          body: JSON.stringify({revision: request.revision, track: request.target.track, chord, sharp: request.spelling === 'sharp'})});
+        const result = await response.json();
+        if (ctx.destroyed || token !== recognitionToken) return;
+        if (!recognitionCurrent(request)) return invalidateChordRecognition();
+        if (!response.ok || result.error) throw new Error(result.error || `Recognition failed (${response.status}).`);
+        if (result.revision !== request.revision || result.track !== request.target.track)
+          throw new Error('Recognition context changed. Recognize the current draft again.');
+        chordRecognition = {request, proposals: result.proposals};
+        const placeholder = text('option', result.proposals.length ? 'Choose a proposed name' : 'No names found'); placeholder.value = '';
+        ui('recognized-name').replaceChildren(placeholder, ...result.proposals.map((p, i) => {
+          const option = text('option', p.name); option.value = i; return option;
+        }));
+        ui('recognition-status').textContent = result.proposals.length ?
+          `${result.proposals.length} proposed name(s), in source order. Fret-shape naming uses track tuning without capo. Choose a name to change only the draft label.` :
+          'No names found for this fret shape. The authored name and frets are unchanged.';
+      } catch (e) { if (!ctx.destroyed && (token == null || token === recognitionToken)) ui('recognition-status').textContent = e.message; }
+      finally { if (!ctx.destroyed && token === recognitionToken) root.querySelector('[data-action="chord-recognize"]').disabled = false; }
+    }
+    function applyRecognizedName() {
+      if (!chordRecognition || !recognitionCurrent(chordRecognition.request)) {
+        invalidateChordRecognition(); ui('recognition-status').textContent = 'The diagram or song changed. Recognize names again.'; return;
+      }
+      const selected = ui('recognized-name').value, proposal = selected === '' ? null : chordRecognition.proposals[Number(selected)];
+      if (!proposal) return;
+      ui('chord-name').value = proposal.name; invalidateChordRecognition(); drawChordDiagram();
+      ui('recognition-status').textContent = 'Name applied to the draft only. Frets, song and library are unchanged.';
+    }
+    listen(ui('recognized-name'), 'change', () => {
+      root.querySelector('[data-action="recognition-apply"]').disabled = !chordRecognition || ui('recognized-name').value === '';
+    });
+    listen(root.querySelector('.vt-tab-chord'), 'input', e => {
+      drawChordDiagram();
+      if (e.target.dataset.gen) { generatorTheoryControls(); invalidateChordGeneration(); }
+      if (e.target.dataset.chordString || ['chord-name', 'chord-first', 'recognition-spelling'].includes(e.target.dataset.ui))
+        invalidateChordRecognition();
+    });
+    listen(root.querySelector('.vt-tab-chord'), 'submit', e => { e.preventDefault(); applyChordDiagram(); });
+    function libraryControls() {
+      const selected = !!chordLibrary?.chords.some(c => c.name === ui('library-chord').value);
+      ui('library-chord').disabled = libraryBusy || !chordLibrary;
+      ui('library-name').disabled = libraryBusy;
+      for (const action of ['load', 'rename', 'remove'])
+        root.querySelector(`[data-action="library-${action}"]`).disabled = libraryBusy || !selected || !chordTarget;
+      root.querySelector('[data-action="library-add"]').disabled = libraryBusy || !chordLibrary || !chordTarget;
+      root.querySelector('[data-action="library-refresh"]').disabled = libraryBusy;
+    }
+    function showChordLibrary(document, selected = ui('library-chord').value) {
+      chordLibrary = document;
+      const placeholder = text('option', document.chords.length ? 'Choose a saved shape' : 'No saved shapes'); placeholder.value = '';
+      ui('library-chord').replaceChildren(placeholder, ...document.chords.map(c => {
+        const option = text('option', `${c.name} · ${c.frets.length} strings`); option.value = c.name; return option;
+      }));
+      ui('library-chord').value = document.chords.some(c => c.name === selected) ? selected : '';
+    }
+    async function libraryRequest(edit = null) {
+      const response = await fetch('/api/chord_library', edit ? {method: 'POST',
+        headers: {'content-type': 'application/json'}, body: JSON.stringify(edit)} : {});
+      const document = await response.json();
+      if (!response.ok || document.error) throw new Error(document.error || `Library request failed (${response.status}).`);
+      return document;
+    }
+    async function refreshChordLibrary() {
+      if (libraryBusy) return;
+      libraryBusy = true; libraryControls(); ui('library-status').textContent = 'Loading library…';
+      try {
+        const document = await libraryRequest(); if (ctx.destroyed) return;
+        showChordLibrary(document);
+        ui('library-status').textContent = `${chordLibrary.chords.length} saved shape(s). Loading does not edit the song.`;
+      } catch (e) { chordLibrary = null; if (!ctx.destroyed) ui('library-status').textContent = e.message; }
+      finally { libraryBusy = false; if (!ctx.destroyed) libraryControls(); }
+    }
+    async function editChordLibrary(op) {
+      if (libraryBusy || !chordLibrary || !chordTarget) return;
+      try {
+        const name = ui('library-name').value;
+        if (op !== 'remove' && (!name.trim() || [...name].length > 4096))
+          throw new Error('Use a nonblank library name of at most 4096 characters.');
+        const selected = ui('library-chord').value;
+        const edit = {op, revision: chordLibrary.revision, ...(op === 'add' ? {chord: {...readChordDiagram(), name}} :
+          op === 'rename' ? {name: selected, new_name: name} : {name: selected})};
+        libraryBusy = true; libraryControls(); ui('library-status').textContent = 'Saving library…';
+        const document = await libraryRequest(edit); if (ctx.destroyed) return;
+        showChordLibrary(document, op === 'remove' ? '' : name);
+        ui('library-status').textContent = 'Library saved immediately. Song and draft unchanged; Cancel will not undo this library change.';
+      } catch (e) { if (!ctx.destroyed) ui('library-status').textContent = e.message; }
+      finally { libraryBusy = false; if (!ctx.destroyed) libraryControls(); }
+    }
+    function loadLibraryChord() {
+      if (libraryBusy || !chordTarget) return;
+      try {
+        const stored = chordLibrary?.chords.find(c => c.name === ui('library-chord').value);
+        if (!stored) throw new Error('Choose a saved shape first.');
+        const chord = clone(stored);
+        if (chord.frets.length !== chordTarget.strings)
+          throw new Error(`This shape has ${chord.frets.length} strings; the selected track has ${chordTarget.strings}. No strings were added or removed.`);
+        if (chord.first_fret > chordTarget.maxFret || chord.frets.some(f => f > chordTarget.maxFret))
+          throw new Error(`This shape exceeds the selected track's maximum fret ${chordTarget.maxFret}. The draft was not changed.`);
+        ui('chord-name').value = chord.name; ui('chord-first').value = chord.first_fret;
+        for (const input of ui('chord-strings').querySelectorAll('input')) {
+          const fret = chord.frets[+input.dataset.chordString - 1]; input.value = fret < 0 ? 'X' : fret;
+        }
+        drawChordDiagram();
+        invalidateChordRecognition();
+        ui('library-status').textContent = 'Loaded a copy into the draft. Tuning and capo are not stored with this shape; review the frets before applying.';
+      } catch (e) { ui('library-status').textContent = e.message; }
+    }
+    listen(ui('chord-library'), 'toggle', () => { if (ui('chord-library').open) refreshChordLibrary(); });
+    listen(ui('library-chord'), 'change', () => {
+      const chord = chordLibrary?.chords.find(c => c.name === ui('library-chord').value);
+      if (chord) ui('library-name').value = chord.name;
+      libraryControls();
+    });
+    const curvePresets = {
+      bend: [
+        ['Bend', [[0, 0], [6, 4], [12, 4]]],
+        ['Bend and release', [[0, 0], [3, 4], [6, 4], [9, 0], [12, 0]]],
+        ['Bend, release, bend', [[0, 0], [2, 4], [4, 4], [6, 0], [8, 0], [10, 4], [12, 4]]],
+        ['Prebend', [[0, 4], [12, 4]]],
+        ['Prebend and release', [[0, 4], [4, 4], [8, 0], [12, 0]]]
+      ],
+      tremolo_bar: [
+        ['Dip', [[0, 0], [6, -2], [12, 0]]],
+        ['Dive', [[0, 0], [9, -2], [12, -2]]],
+        ['Release up', [[0, -2], [9, -2], [12, 0]]],
+        ['Inverted dip', [[0, 0], [6, 2], [12, 0]]],
+        ['Return', [[0, 0], [9, 2], [12, 2]]],
+        ['Release down', [[0, 2], [9, 2], [12, 0]]]
+      ]
+    };
+    function curvePoints() {
+      const input = ui('curve-points').value.trim();
+      const points = input ? input.split(/[,\n]+/).map(part => {
+        const match = /^\s*(\d+)\s*:\s*(-?\d+)\s*$/.exec(part);
+        if (!match) throw new Error('Use position:value pairs separated by commas or new lines.');
+        return {position: Number(match[1]), value: Number(match[2])};
+      }) : [];
+      const low = curveTarget.flag === 'bend' ? 0 : -12;
+      if (points.length > 129 || points.some((p, i) => p.position > 12 || p.value < low || p.value > 12 ||
+        i && p.position < points[i - 1].position)) throw new Error(`Use at most 129 points in time order: positions 0–12, values ${low}–12. Equal positions are allowed.`);
+      return points;
+    }
+    function drawCurve() {
+      try {
+        const points = curvePoints(), low = curveTarget.flag === 'bend' ? 0 : -12;
+        const x = p => 25 + p * 310 / 12, y = v => 115 - (v - low) * 100 / (12 - low);
+        ui('curve-preview').innerHTML = `<path d="M25 15V115H335 M25 ${y(0)}H335" fill="none" stroke="currentColor" opacity=".4"/>
+          <polyline points="${points.map(p => `${x(p.position)},${y(p.value)}`).join(' ')}" fill="none" stroke="currentColor" stroke-width="2"/>
+          ${points.map(p => `<circle cx="${x(p.position)}" cy="${y(p.value)}" r="3" fill="currentColor"/>`).join('')}
+          <text x="25" y="135" fill="currentColor">0</text><text x="320" y="135" fill="currentColor">12</text>`;
+        ui('curve-status').textContent = `${points.length} point${points.length === 1 ? '' : 's'}. Changes apply only when saved.`;
+      } catch (e) { ui('curve-preview').replaceChildren(); ui('curve-status').textContent = e.message; }
+    }
+    function openCurve(flag) {
+      const b = current(), notes = noteRange() ? rangeNotes() : b?.notes.filter(n => ctx.chosen === 'chord' || ctx.selectedNotes.get(b.id)?.has(n.id)) || [];
+      if (ctx.busy || ctx.rawSelected || !ctx.view?.native || !ctx.view?.editable || !notes.length) return;
+      curveTarget = {flag, song: ctx.view.song, revision: ctx.view.revision, pattern: ctx.view.pattern,
+        notes: notes.map(n => ({beat: b?.id, id: n.id})),
+        selection: noteRange() ? clone(selectedGroups()) : null, track: ctx.track, voice: ctx.voice};
+      ui('curve-title').textContent = (flag === 'bend' ? 'Bend' : 'Tremolo bar') + ` · ${notes.length} selected note${notes.length === 1 ? '' : 's'}`;
+      ui('curve-help').textContent = `Positions run from 0 (start) to 12 (end). Values are ${flag === 'bend' ? 'quarter tones, 0–12 (4 = two semitones)' : 'semitones, −12–12'}. Duplicate positions preserve abrupt changes.`;
+      ui('curve-preset').replaceChildren(...[['Custom', null], ...curvePresets[flag]].map(([name], i) => {
+        const option = text('option', name); option.value = i - 1; return option;
+      }));
+      const existing = notes[0][flag];
+      const same = notes.every(n => JSON.stringify(n[flag]) === JSON.stringify(existing));
+      const points = same && existing != null ? existing.points : curvePresets[flag][0][1].map(([position, value]) => ({position, value}));
+      ui('curve-preset').value = existing != null && same ? '-1' : '0';
+      ui('curve-points').value = points.map(p => `${p.position}:${p.value}`).join(', ');
+      root.querySelector('.vt-tab-curve').hidden = false; drawCurve(); ui('curve-points').focus();
+      if (!same) ui('curve-status').textContent = 'Selected notes have different curves. Applying replaces each selected note’s curve.';
+    }
+    async function applyCurve(remove = false) {
+      if (!curveTarget || ctx.busy) return;
+      if (curveTarget.song !== ctx.view.song || curveTarget.revision !== ctx.view.revision) return status('The song changed while this curve was open. Reopen the curve before saving.');
+      try {
+        const value = remove ? null : {points: curvePoints()};
+        const saved = curveTarget.selection ? await commandBeats('set_expression', {
+          selection: curveTarget.selection, track: curveTarget.track, voice: curveTarget.voice,
+          changes: {[curveTarget.flag]: value}}) : await commit({op: 'notes_set', pattern: curveTarget.pattern,
+          notes: curveTarget.notes.map(n => ({beat: n.beat, note: {id: n.id, [curveTarget.flag]: value}}))});
+        if (saved) closePanel('curve');
+      } catch (e) { ui('curve-status').textContent = e.message; }
+    }
+    listen(ui('curve-preset'), 'change', () => {
+      const preset = curvePresets[curveTarget.flag][+ui('curve-preset').value];
+      if (preset) { ui('curve-points').value = preset[1].map(p => p.join(':')).join(', '); drawCurve(); }
+    });
+    listen(ui('curve-points'), 'input', () => { ui('curve-preset').value = '-1'; drawCurve(); });
+    listen(root.querySelector('.vt-tab-curve'), 'submit', e => { e.preventDefault(); applyCurve(); });
+    return {
+      lyricsControls, openLyrics, saveLyrics,
+      openChordDiagram, applyChordDiagram, replaceChordNotes, closeChordDiagram,
+      generateChordShapes, recognizeChordNames, applyRecognizedName,
+      refreshChordLibrary, loadLibraryChord, editChordLibrary,
+      openCurve, applyCurve,
+      cleanup: {
+        lyrics: () => { lyricsTarget = null; },
+        chord: () => { chordTarget = null; invalidateChordRecognition(); invalidateChordGeneration(); },
+        curve: () => { curveTarget = null; },
+      },
+    };
+  }
   function mount(root, host) {
     registerLyricsEngraving();
     registerCompactEngraving();
@@ -1018,15 +1566,11 @@
     let freeRequested = false;
     let lastDigit = null, fretChain = Promise.resolve(), saving = Promise.resolve();
     let fretJob = null, fretContext = '', fretEpoch = 0;
-    let clipboard = null, clipboardSong = null, copying = null, selectedBeats = new Set(), selectedNotes = new Map(), curveTarget = null, chordTarget = null, chordEntryVelocity = 95;
+    let clipboard = null, clipboardSong = null, copying = null, selectedBeats = new Set(), selectedNotes = new Map();
     let rangeSelection = [];
     const crossRange = () => rangeSelection.length > 1 || rangeSelection.some(g => g.occurrence !== occurrence());
     const noteRange = () => crossRange() || selectedBeats.size > 1;
     const selectedGroups = () => rangeSelection.length ? rangeSelection : [{occurrence: occurrence(), beats: [...selectedBeats]}];
-    let chordLibrary = null, libraryBusy = false;
-    let chordRecognition = null, recognitionToken = 0;
-    let chordGeneration = null, generationToken = 0;
-    let lyricsTarget = null;
     let navigationEcho = null;
     let api = null, renderKey = '', refs = new Map(), beatRefs = new Map(), playhead = null, notifying = false, rawSelected = null, ambiguousSelection = false;
     let renderedBeats = [], tabHits = [], staffHits = [], revealCaret = false;
@@ -1572,7 +2116,7 @@
       const drums = isPercussion(spec());
       for (const [button, previous] of drumDisabled) { button.disabled = previous.disabled; button.title = previous.title; }
       drumDisabled.clear();
-      lyricsControls();
+      modals.lyricsControls();
       ui('beat-text').value = current()?.text || '';
       ui('beat-text').disabled = busy || !!rawSelected || !current() || !view?.editable;
       root.querySelector('[data-action="beat-text"]').disabled = ui('beat-text').disabled;
@@ -1832,97 +2376,20 @@
             .catch(e => status(`Matrix audition: ${e.message || e}`)); }));
       } catch (e) { status(`Matrix: ${e.message || e}`); }
     }
-    function drawPiano() {
-      if (!piano.open || destroyed) return;
-      const t = spec(), drums = isPercussion(t), playing = !!(playhead || host.isPlaying?.());
-      const cohort = playing ? (boardPlayback || []).filter(b => b.track === track) : view ? allBeats().filter(b => b.track === track && cmp(b.at, at) === 0) : [];
-      const key = JSON.stringify([t, cohort, boardPrefs.root, boardPrefs.scale, track, voice, at, playing, busy, boardPending,
-        !!rawSelected, ambiguousSelection, view?.editable, view?.native, pk('mode').value]);
-      if (key === pianoKey) return; pianoKey = key;
-      const focused = pianoKeys.contains(document.activeElement);
-      pianoKeys.replaceChildren(); pianoKeys.classList.toggle('drums', drums);
-      pk('context').textContent = t ? `${t.name || track} · Voice ${voice + 1} · ${at.join('/')} · ${drums ? 'Drum keys 1–100' : 'Concert pitch includes capo'}` : 'Choose a native track.';
-      if (!t || !view?.native) return;
-      const blocked = !!entryRefusal() || (!view.editable && pk('mode').value !== 'audition');
-      const mask = scaleCatalogue[boardPrefs.scale]?.[1] || 0, fifths = scaleFifths(mask, boardPrefs.root);
-      let white = 0;
-      for (let pitch = drums ? 1 : 0; pitch <= (drums ? 100 : 119); pitch++) {
-        const sharp = [1,3,6,8,10].includes(pitch % 12), label = spellingText(keySpelling(pitch, fifths));
-        const name = drums ? `Drum key ${pitch}` : `${label} (${pitch})`;
-        const button = text('button', drums ? String(pitch) : `${label}${pitch % 12 === 0 ? pitch / 12 : ''}`);
-        button.type = 'button'; button.dataset.pianoPitch = pitch; button.title = name; button.setAttribute('aria-label', name);
-        button.tabIndex = pitch === pianoFocus ? 0 : -1; button.setAttribute('aria-disabled', String(blocked));
-        const voices = cohort.filter(b => b.notes.some(n => n.pitch === pitch)).map(b => b.voice);
-        button.dataset.voices = voices.join(','); button.setAttribute('aria-pressed', String(!!voices.length));
-        button.dataset.scale = String(!drums && scaleHas(mask, rootPitch(boardPrefs.root), pitch));
-        if (!drums) { button.className = sharp ? 'sharp' : 'natural'; button.style.left = (sharp ? white * 38 - 12 : white++ * 38) + 'px'; }
-        pianoKeys.append(button);
-      }
-      pianoKeys.style.width = drums ? '' : white * 38 + 'px';
-      if (focused) pianoKeys.querySelector('[tabindex="0"]')?.focus({preventScroll: true});
-    }
-    function drawFretboard() {
-      if (!board.open || destroyed) return;
-      const t = spec(), drums = isPercussion(t), playing = !!(playhead || host.isPlaying?.());
-      const cohort = playing ? (boardPlayback || []).filter(b => b.track === track) : view ? allBeats().filter(b => b.track === track && cmp(b.at, at) === 0) : [];
-      const key = JSON.stringify([t, cohort, boardPrefs, fb('mode').value, track, voice, at, string, playing, busy, boardPending, !!rawSelected, ambiguousSelection, view?.native, view?.editable]);
-      if (key === boardKey) return; boardKey = key;
-      const focused = boardSvg.contains(document.activeElement) ? document.activeElement.dataset : null;
-      const focusString = Number(focused?.fbString || string), focusFret = Number(focused?.fbFret || (view && current()?.notes.find(n => n.string === string)?.fret) || 0);
-      boardSvg.replaceChildren();
-      for (const name of ['root', 'scale', 'noteText', 'scaleText']) fb(name).disabled = !t || drums;
-      if (!t || drums || !view?.native) {
-        fb('context').textContent = drums ? 'Percussion uses the native lane/key controls; pitched scales and frets do not apply.' : 'Set up a native pitched track to use the fretboard.';
-        return;
-      }
-      fb('context').textContent = `${t.name || track} · tuning ${isPercussion(t) ? 'drum lanes' : t.tuning.map(pitchName).join(' ')} · capo ${t.capo || 0} · ${playing ? 'Playing (entry paused)' : `Voice ${voice + 1} · ${occurrence()} · ${at.join('/')}`}`;
-      const max = t.max_fret ?? 29, step = 48, margin = 56, spacing = boardPrefs.spacing, height = 48 + spacing * t.tuning.length;
-      const width = margin + step * (max + 1), x = f => margin + step * ((boardPrefs.direction === 'left' ? max - f : f) + .5);
-      const contrast = color => color.slice(1).match(/../g).reduce((sum, value) => sum + parseInt(value, 16), 0) > 384 ? '#000000' : '#ffffff';
-      const element = (tag, attrs, value, parent = boardSvg) => {
-        const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
-        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-        if (value != null) el.textContent = value; parent.append(el); return el;
-      };
-      boardSvg.setAttribute('viewBox', `0 0 ${width} ${height}`); boardSvg.style.width = width + 'px'; boardSvg.style.height = height + 'px';
-      boardSvg.style.background = boardPrefs.background; boardSvg.style.fontFamily = boardPrefs.font;
-      boardSvg.style.fontSize = boardPrefs.size + 'px'; boardSvg.style.fontWeight = boardPrefs.bold ? 'bold' : 'normal';
-      boardSvg.style.fontStyle = boardPrefs.italic ? 'italic' : 'normal';
-      const mask = scaleCatalogue[boardPrefs.scale]?.[1] || 0, rootPitchClass = rootPitch(boardPrefs.root), fifths = scaleFifths(mask, boardPrefs.root);
-      for (let f = 0; f <= max; f++) {
-        element('text', {x: x(f), y: 18, fill: boardPrefs.strings, 'text-anchor': 'middle'}, f);
-        if (f) element('line', {x1: x(f) + (boardPrefs.direction === 'left' ? -step/2 : step/2),
-          x2: x(f) + (boardPrefs.direction === 'left' ? -step/2 : step/2), y1: 24, y2: height - 12, stroke: boardPrefs.strings});
-        if ([0, 3, 5, 7, 9].includes(f % 12) && f > 0)
-          element('text', {x: x(f), y: height - 3, fill: boardPrefs.points, 'text-anchor': 'middle'}, f % 12 === 0 ? '••' : '•');
-      }
-      t.tuning.forEach((open, i) => {
-        const y = 32 + spacing * (i + .5), s = i + 1;
-        element('text', {x: 4, y: y + 4, fill: boardPrefs.strings}, s);
-        element('line', {x1: margin, x2: width, y1: y, y2: y, stroke: boardPrefs.strings});
-        for (let f = 0; f <= max; f++) {
-          const pitch = open + (t.capo || 0) + f, matches = cohort.flatMap(b => b.notes.filter(n => n.string === s && n.fret === f).map(n => ({b, n})));
-          const selected = matches.find(m => m.b.voice === voice) || matches[0], inScale = scaleHas(mask, rootPitchClass, pitch);
-          const enabled = pitch >= 0 && pitch <= 127, active = !playing && s === string && selected?.b.voice === voice;
-          const name = spellingText(selected?.n.spelling || keySpelling(pitch, selected ? t.key?.fifths : fifths));
-          const g = element('g', {'data-fb-string': s, 'data-fb-fret': f, 'data-pitch': pitch, 'data-scale': inScale,
-            'data-voices': matches.map(m => m.b.voice).join(','), role: 'button', tabindex: s === focusString && f === focusFret ? 0 : -1,
-            'aria-label': `String ${s}, fret ${f}, ${name}, pitch ${pitch}${matches.length ? ', voice ' + matches.map(m => m.b.voice + 1).join(' and ') : ''}`,
-            'aria-pressed': !!selected, 'aria-disabled': !enabled || !!boardRefusal() || fb('mode').value === 'edit' && !view.editable});
-          element('rect', {x: x(f) - step/2 + 1, y: y - spacing/2, width: step-2, height: spacing, fill: 'transparent',
-            stroke: active ? '#69ceb4' : 'transparent', 'stroke-width': 2}, null, g);
-          if (selected || inScale) {
-            const color = selected ? boardPrefs.notes : boardPrefs.scaleColor;
-            element('ellipse', {cx: x(f), cy: y, rx: Math.min(21, spacing/2-1), ry: spacing/2-2, fill: color,
-              stroke: selected && inScale ? boardPrefs.scaleColor : color, 'stroke-width': selected && inScale ? 3 : 1}, null, g);
-            if (selected ? boardPrefs.noteText : boardPrefs.scaleText)
-              element('text', {x: x(f), y: y + boardPrefs.size * .35, fill: contrast(color), 'text-anchor': 'middle'}, name, g);
-          }
-          element('title', {}, `String ${s} · fret ${f} · concert ${name} (${pitch})`, g);
-        }
-      });
-      if (focused) boardSvg.querySelector(`[data-fb-string="${focusString}"][data-fb-fret="${focusFret}"]`)?.focus({preventScroll: true});
-    }
+    const boardPanelCtx = {
+      board, boardSvg, fb, piano, pianoKeys, pk, host, allBeats, entryRefusal, boardRefusal, current, occurrence, pitchName,
+      spec: () => spec(),
+      get view() { return view; }, get track() { return track; }, get voice() { return voice; },
+      get at() { return at; }, get string() { return string; }, get busy() { return busy; },
+      get destroyed() { return destroyed; }, get rawSelected() { return rawSelected; },
+      get ambiguousSelection() { return ambiguousSelection; }, get playhead() { return playhead; },
+      get boardPrefs() { return boardPrefs; }, get boardPending() { return boardPending; },
+      get boardPlayback() { return boardPlayback; }, get pianoFocus() { return pianoFocus; },
+      get pianoKey() { return pianoKey; }, set pianoKey(v) { pianoKey = v; },
+      get boardKey() { return boardKey; }, set boardKey(v) { boardKey = v; },
+    };
+    function drawPiano() { renderPianoPanel(boardPanelCtx); }
+    function drawFretboard() { renderFretboardPanel(boardPanelCtx); }
     function commandControls() {
       for (const action of ['cut', 'repeat']) root.querySelector(`[data-action="${action}"]`).disabled =
         busy || !!rawSelected || !view?.editable || !view?.native || !selectedBeats.size && !rangeSelection.length || !!host.isPlaying?.();
@@ -2204,433 +2671,13 @@
       return commit({op: 'notes_set', pattern: view.pattern,
         notes: notes.map(n => ({beat: b.id, note: {id: n.id, velocity}}))});
     }
-    function readChordDiagram() {
-      const name = ui('chord-name').value, first_fret = Number(ui('chord-first').value), max = chordTarget.maxFret;
-      if ([...name].length > 4096) throw new Error('Chord name must be at most 4096 characters.');
-      if (!ui('chord-first').value.trim() || !Number.isInteger(first_fret) || first_fret < 0 || first_fret > max)
-        throw new Error(`First fret must be an integer from 0 to ${max}.`);
-      const frets = [...ui('chord-strings').querySelectorAll('input')].sort((a, b) => +a.dataset.chordString - +b.dataset.chordString).map(input => {
-        const value = input.value.trim();
-        if (!/^(?:x|-1|0|[1-9]\d*)$/i.test(value)) throw new Error(`String ${input.dataset.chordString}: enter X, 0, or an absolute fret.`);
-        const fret = /^x$/i.test(value) ? -1 : Number(value);
-        if (fret > max) throw new Error(`String ${input.dataset.chordString}: maximum fret is ${max}.`);
-        return fret;
-      });
-      const chord = {name, first_fret, frets}, first = chordFirstFret(chord);
-      if (frets.some(f => f > 0 && (f < first || f > first + 4))) throw new Error(`Positive frets must fit the five-fret window ${first}–${first + 4}.`);
-      return chord;
-    }
-    function lyricsControls() {
-      root.querySelector('[data-action="lyrics"]').disabled = busy || !spec() || !view?.native;
-      const disabled = busy || !lyricsTarget || !view?.editable || !view?.native || !!host.isPlaying?.();
-      ui('lyrics-apply').disabled = disabled;
-      root.querySelector('[data-action="lyrics-remove"]').disabled = disabled;
-      ui('lyrics-map').textContent = (view?.lyrics?.errors || []).filter(e => e.track === (lyricsTarget?.track || track))
-        .map(e => e.message).join(' · ');
-    }
-    function openLyrics() {
-      if (busy || !spec() || !view?.native) return;
-      const saved = spec().lyrics;
-      lyricsTarget = {song: view.song, revision: view.revision, track, rawText: saved?.text ?? '', textEdited: false};
-      ui('lyrics-target').textContent = `Lyrics · ${spec().name || track} (${track})`;
-      ui('lyrics-from').value = saved?.from_measure ?? 1;
-      ui('lyrics-text').value = lyricsTarget.rawText;
-      ui('lyrics-status').textContent = '';
-      root.querySelector('.vt-tab-lyrics').hidden = false; lyricsControls(); ui('lyrics-text').focus();
-    }
-    function closeLyrics() { closePanel('lyrics'); }
-    async function saveLyrics(remove = false) {
-      if (!lyricsTarget || busy) return;
-      const target = lyricsTarget;
-      if (target.song !== view.song || target.revision !== view.revision || target.track !== track)
-        return ui('lyrics-status').textContent = 'The song, track or revision changed. Reopen Lyrics before saving.';
-      if (host.isPlaying?.()) return ui('lyrics-status').textContent = 'Stop playback before saving or removing lyrics.';
-      try {
-        const value = clone(view.score.tracks[target.track]);
-        if (remove) delete value.lyrics;
-        else {
-          const input = ui('lyrics-from').value.trim(), from_measure = Number(input);
-          if (!input || !Number.isInteger(from_measure) || from_measure < 1 || from_measure > 2147483647)
-            throw new Error('Starting measure must be an integer from 1 to 2147483647.');
-          const raw = target.textEdited ? ui('lyrics-text').value : target.rawText;
-          if ([...raw].length > 65536) throw new Error('Lyrics must be at most 65536 characters; no text was truncated.');
-          value.lyrics = {from_measure, text: raw};
-        }
-        const saved = await commit({op: 'track_set', track: target.track, value});
-        if (!destroyed && lyricsTarget === target) {
-          if (saved) closeLyrics();
-          else ui('lyrics-status').textContent = root.querySelector('.vt-tab-status').textContent;
-        }
-      } catch (e) { if (!destroyed && lyricsTarget === target) ui('lyrics-status').textContent = e.message; }
-    }
-    listen(ui('lyrics-text'), 'input', () => { if (lyricsTarget) lyricsTarget.textEdited = true; });
-    listen(root.querySelector('.vt-tab-lyrics'), 'submit', e => { e.preventDefault(); saveLyrics(); });
-    function drawChordDiagram() {
-      const preview = ui('chord-preview'); preview.replaceChildren();
-      ui('chord-notes-preview').textContent = ''; ui('chord-ties-preview').textContent = '';
-      try {
-        const chord = readChordDiagram(), first = chordFirstFret(chord);
-        drawChordShape(preview, chord);
-        ui('chord-status').textContent = chord.first_fret ? '' : `Automatic display starts at fret ${first}; the saved first fret remains 0.`;
-        const impact = chordNoteImpact(view, chordTarget.pattern, chordTarget.beat, chord), b = impact.beat;
-        const w = b.written, tuple = w.tuplet || [1, 1], trackSpec = view.score.tracks[b.track];
-        const other = impact.affected.map(n => `voice ${n.voice + 1} string ${n.string} (${n.id})`).join(', ') || 'none';
-        const action = impact.noOp ? 'The whole beat already rests: all-X replacement makes no change.' :
-          `Replaces all ${b.notes.length} notes and their effects in this voice with ${impact.strings.length} fresh notes from the frets${impact.strings.length ? '' : ' (clears the voice)'}.`;
-        ui('chord-notes-preview').textContent = `Target: ${trackSpec.name || b.track}, voice ${b.voice + 1} · ` +
-          `preserve duration 1/${w.value}${w.dots ? `, ${w.dots} dot(s)` : ''}${tuple[0] !== tuple[1] ? `, tuplet ${tuple.join(':')}` : ''} · ` +
-          `track instrument ${trackSpec.instrument} · pattern ${chordTarget.pattern}: ${impact.uses} affected occurrence(s). ` +
-          `${action} Other-voice notes removed at this onset: ${other}. Entry velocity applies to every new note; 0 means silent attacks. ` +
-          'Per-note instrument overrides are replaced by the track instrument.' +
-          (impact.unresolved.length ? ` Cannot resolve other-voice strings: ${impact.unresolved.map(n => n.id).join(', ')}; replacement will be refused.` : '');
-        ui('chord-ties-preview').textContent = impact.ties.length ?
-          `${impact.ties.length} affected tie(s): ${impact.ties.map(t => `${t.from.occurrence}/${t.from.note} → ${t.to.occurrence}/${t.to.note}`).join('; ')}. Replacement refuses unless Remove ties is checked.` :
-          'No ties touch the replaced notes.';
-      } catch (e) { ui('chord-status').textContent = e.message; }
-    }
-    function openChordDiagram() {
-      const b = current(); if (!b || busy || rawSelected || !view?.native || !view.editable) return;
-      chordTarget = {song: view.song, revision: view.revision, pattern: view.pattern, beat: b.id,
-        maxFret: spec().max_fret ?? 29, strings: spec().tuning.length, track};
-      invalidateChordRecognition();
-      invalidateChordGeneration(); generatorTheoryControls();
-      root.querySelector('[data-gen="max_fret"]').placeholder = `Default ${Math.min(15, chordTarget.maxFret)}`;
-      const chord = b.chord || {name: '', first_fret: 0, frets: spec().tuning.map(() => -1)};
-      ui('chord-velocity').value = chordEntryVelocity; ui('chord-remove-ties').checked = false;
-      ui('chord-name').value = chord.name; ui('chord-first').value = chord.first_fret; ui('chord-first').max = chordTarget.maxFret;
-      ui('chord-strings').replaceChildren();
-      for (let i = chord.frets.length - 1; i >= 0; i--) {
-        const label = text('label', `String ${i + 1}`), input = document.createElement('input');
-        label.style.flexDirection = 'column'; input.dataset.chordString = i + 1; input.size = 3; input.style.width = '48px';
-        input.setAttribute('aria-label', `String ${i + 1} diagram fret, X muted, 0 open`); input.value = chord.frets[i] < 0 ? 'X' : chord.frets[i];
-        label.append(input); ui('chord-strings').append(label);
-      }
-      root.querySelector('.vt-tab-chord').hidden = false; drawChordDiagram(); ui('chord-name').focus();
-      ui('library-name').value = chord.name; libraryControls();
-      if (ui('chord-library').open) refreshChordLibrary();
-    }
-    async function applyChordDiagram(remove = false) {
-      if (!chordTarget || busy) return;
-      if (chordTarget.song !== view.song || chordTarget.revision !== view.revision)
-        return ui('chord-status').textContent = 'The song changed while this diagram was open. Reopen it before saving.';
-      try {
-        const beat = clone(view.score.patterns[chordTarget.pattern].beats.find(b => b.id === chordTarget.beat));
-        beat.chord = remove ? null : readChordDiagram();
-        if (await commit({op: 'beat_set', pattern: chordTarget.pattern, beat})) closeChordDiagram();
-      } catch (e) { ui('chord-status').textContent = e.message; }
-    }
-    async function replaceChordNotes() {
-      if (!chordTarget || busy) return;
-      if (chordTarget.song !== view.song || chordTarget.revision !== view.revision)
-        return ui('chord-status').textContent = 'The song changed while this diagram was open. Reopen it before saving.';
-      try {
-        const chord = readChordDiagram(), value = ui('chord-velocity').value.trim(), velocity = Number(value);
-        if (!value || !Number.isInteger(velocity) || velocity < 0 || velocity > 127)
-          throw new Error('Entry velocity must be an integer from 0 to 127; 0 means silent attacks.');
-        chordEntryVelocity = velocity;
-        if (await commit({op: 'chord_notes', pattern: chordTarget.pattern, beat: chordTarget.beat, chord, velocity,
-          remove_ties: ui('chord-remove-ties').checked})) closeChordDiagram();
-        else ui('chord-status').textContent = root.querySelector('.vt-tab-status').textContent;
-      } catch (e) { ui('chord-status').textContent = e.message; }
-    }
-    function closeChordDiagram() {
-      closePanel('chord');
-    }
-    const gen = name => root.querySelector(`[data-gen="${name}"]`);
-    function generatorTheoryControls() {
-      const restricted = ['dim', 'dim7', 'aug', '5'].includes(gen('quality').value);
-      gen('extension').disabled = restricted; if (restricted) gen('extension').value = '0';
-      gen('add').disabled = restricted || gen('extension').value === '0'; if (gen('add').disabled) gen('add').checked = false;
-      const disabled = {extension_shift: restricted || gen('extension').value === '0',
-        fifth_shift: ['dim','dim7','aug'].includes(gen('quality').value),
-        ninth_shift: restricted || +gen('extension').value < 11 || gen('add').checked,
-        eleventh_shift: restricted || +gen('extension').value < 13 || gen('add').checked};
-      for (const [key, off] of Object.entries(disabled)) { gen(key).disabled = off; if (off) gen(key).value = '0'; }
-    }
-    function generatorSettings() {
-      const integer = (key, min, max, blank = false) => {
-        const value = gen(key).value.trim();
-        if (blank && !value) return null;
-        const n = Number(value);
-        if (!value || !Number.isInteger(n) || n < min || n > max) throw new Error(`${gen(key).getAttribute('aria-label')} must be an integer from ${min} to ${max}.`);
-        return n;
-      };
-      const spec = {root: +gen('root').value, quality: gen('quality').value, bass: +(gen('bass').value || gen('root').value),
-        extension: +gen('extension').value, add: gen('add').checked, sharp: gen('sharp').value === 'true'};
-      for (const key of ['extension_shift','fifth_shift','ninth_shift','eleventh_shift']) spec[key] = +gen(key).value;
-      return {spec, profile: gen('profile').value, min_fret: integer('min_fret',0,15),
-        max_fret: integer('max_fret',0,25,true), open_strings: gen('open_strings').checked, count: integer('count',1,100)};
-    }
-    function invalidateChordGeneration() {
-      generationToken++; chordGeneration = null; ui('generated-chords').replaceChildren();
-      root.querySelector('[data-action="chord-generate"]').disabled = false;
-      ui('generation-status').textContent = 'Generate shapes, then select one to copy into the draft.';
-    }
-    function generationCurrent(request) {
-      if (!chordTarget || chordTarget !== request.target || view.song !== request.song || view.revision !== request.revision) return false;
-      try { return JSON.stringify(generatorSettings()) === request.settings; } catch (_) { return false; }
-    }
-    async function generateChordShapes() {
-      if (!chordTarget) return;
-      if (chordTarget.song !== view.song || chordTarget.revision !== view.revision)
-        return ui('generation-status').textContent = 'The song changed. Reopen the diagram before generating shapes.';
-      let token;
-      try {
-        const settings = generatorSettings(); invalidateChordGeneration(); token = generationToken;
-        const request = {target: chordTarget, song: view.song, revision: view.revision, settings: JSON.stringify(settings)};
-        root.querySelector('[data-action="chord-generate"]').disabled = true;
-        ui('generation-status').textContent = 'Generating shapes…';
-        const response = await fetch('/api/chord_generate', {method: 'POST', headers: {'content-type': 'application/json'},
-          body: JSON.stringify({revision: request.revision, track: request.target.track, ...settings})});
-        const result = await response.json();
-        if (destroyed || token !== generationToken) return;
-        if (!generationCurrent(request)) return invalidateChordGeneration();
-        if (!response.ok || result.error) throw new Error(result.error || `Generation failed (${response.status}).`);
-        if (result.revision !== request.revision || result.track !== request.target.track) throw new Error('Generation context changed. Generate again.');
-        chordGeneration = {request, chords: result.chords};
-        ui('generated-chords').replaceChildren(...result.chords.map((chord, index) => {
-          const button = text('button', `${index + 1}. ${chord.name}`); button.type = 'button';
-          button.dataset.generatedIndex = index; button.setAttribute('aria-pressed', 'false');
-          button.setAttribute('aria-label', `Shape ${index + 1}: ${chord.name}, strings 1 to ${chord.frets.length}: ${chord.frets.map(f=>f<0?'X':f).join(', ')}`);
-          button.style.cssText = 'display:flex;flex-direction:column;align-items:center';
-          const svg = document.createElementNS('http://www.w3.org/2000/svg','svg'); svg.setAttribute('aria-hidden','true');
-          drawChordShape(svg, chord); svg.style.cssText = 'width:150px;height:135px;max-width:100%'; button.append(svg); return button;
-        }));
-        ui('generation-status').textContent = result.chords.length ?
-          `${result.chords.length} shape(s), in source order · ${result.settings.profile} · frets ${result.settings.min_fret}–${result.settings.max_fret}. Select a shape to load only the draft.` :
-          'No shapes found for these settings. Try another range or chord; the draft is unchanged.';
-      } catch (e) { if (!destroyed && (token == null || token === generationToken)) ui('generation-status').textContent = e.message; }
-      finally { if (!destroyed && token === generationToken) root.querySelector('[data-action="chord-generate"]').disabled = false; }
-    }
-    listen(ui('generated-chords'), 'click', e => {
-      const button = e.target.closest('[data-generated-index]'); if (!button) return;
-      if (!chordGeneration || !generationCurrent(chordGeneration.request)) {
-        invalidateChordGeneration(); ui('generation-status').textContent = 'The song or generator settings changed. Generate shapes again.'; return;
-      }
-      const chord = clone(chordGeneration.chords[+button.dataset.generatedIndex]);
-      ui('chord-name').value = chord.name; ui('chord-first').value = chord.first_fret;
-      for (const input of ui('chord-strings').querySelectorAll('input')) {
-        const fret = chord.frets[+input.dataset.chordString-1]; input.value = fret < 0 ? 'X' : fret;
-      }
-      for (const b of ui('generated-chords').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === button));
-      invalidateChordRecognition(); drawChordDiagram();
-      ui('generation-status').textContent = 'Shape copied into the draft. Apply annotation, replace voice notes, or save to the library explicitly.';
+    const modals = createScoreModalControllers({
+      root, ui, listen, host, current, noteRange, rangeNotes, selectedGroups, commit, commandBeats, closePanel, status,
+      spec: () => spec(),
+      get view() { return view; }, get track() { return track; }, get voice() { return voice; },
+      get chosen() { return chosen; }, get busy() { return busy; }, get destroyed() { return destroyed; },
+      get rawSelected() { return rawSelected; }, get selectedNotes() { return selectedNotes; },
     });
-    function invalidateChordRecognition() {
-      recognitionToken++; chordRecognition = null;
-      const option = text('option', 'Recognize names first'); option.value = '';
-      ui('recognized-name').replaceChildren(option);
-      root.querySelector('[data-action="chord-recognize"]').disabled = false;
-      root.querySelector('[data-action="recognition-apply"]').disabled = true;
-      ui('recognition-status').textContent = 'Recognition suggests names from the current fret shape and track tuning without capo. Apply a proposed name explicitly.';
-    }
-    function recognitionCurrent(request) {
-      if (!chordTarget || chordTarget !== request.target || view.song !== request.song || view.revision !== request.revision ||
-          ui('recognition-spelling').value !== request.spelling) return false;
-      try { return JSON.stringify(readChordDiagram()) === request.diagram; } catch (_) { return false; }
-    }
-    async function recognizeChordNames() {
-      if (!chordTarget) return;
-      if (chordTarget.song !== view.song || chordTarget.revision !== view.revision)
-        return ui('recognition-status').textContent = 'The song changed. Reopen the diagram before recognizing names.';
-      let token;
-      try {
-        const chord = readChordDiagram();
-        invalidateChordRecognition(); token = recognitionToken;
-        const request = {target: chordTarget, song: view.song, revision: view.revision,
-          spelling: ui('recognition-spelling').value, diagram: JSON.stringify(chord)};
-        root.querySelector('[data-action="chord-recognize"]').disabled = true;
-        ui('recognition-status').textContent = 'Recognizing names…';
-        const response = await fetch('/api/chord_recognize', {method: 'POST', headers: {'content-type': 'application/json'},
-          body: JSON.stringify({revision: request.revision, track: request.target.track, chord, sharp: request.spelling === 'sharp'})});
-        const result = await response.json();
-        if (destroyed || token !== recognitionToken) return;
-        if (!recognitionCurrent(request)) return invalidateChordRecognition();
-        if (!response.ok || result.error) throw new Error(result.error || `Recognition failed (${response.status}).`);
-        if (result.revision !== request.revision || result.track !== request.target.track)
-          throw new Error('Recognition context changed. Recognize the current draft again.');
-        chordRecognition = {request, proposals: result.proposals};
-        const placeholder = text('option', result.proposals.length ? 'Choose a proposed name' : 'No names found'); placeholder.value = '';
-        ui('recognized-name').replaceChildren(placeholder, ...result.proposals.map((p, i) => {
-          const option = text('option', p.name); option.value = i; return option;
-        }));
-        ui('recognition-status').textContent = result.proposals.length ?
-          `${result.proposals.length} proposed name(s), in source order. Fret-shape naming uses track tuning without capo. Choose a name to change only the draft label.` :
-          'No names found for this fret shape. The authored name and frets are unchanged.';
-      } catch (e) { if (!destroyed && (token == null || token === recognitionToken)) ui('recognition-status').textContent = e.message; }
-      finally { if (!destroyed && token === recognitionToken) root.querySelector('[data-action="chord-recognize"]').disabled = false; }
-    }
-    function applyRecognizedName() {
-      if (!chordRecognition || !recognitionCurrent(chordRecognition.request)) {
-        invalidateChordRecognition(); ui('recognition-status').textContent = 'The diagram or song changed. Recognize names again.'; return;
-      }
-      const selected = ui('recognized-name').value, proposal = selected === '' ? null : chordRecognition.proposals[Number(selected)];
-      if (!proposal) return;
-      ui('chord-name').value = proposal.name; invalidateChordRecognition(); drawChordDiagram();
-      ui('recognition-status').textContent = 'Name applied to the draft only. Frets, song and library are unchanged.';
-    }
-    listen(ui('recognized-name'), 'change', () => {
-      root.querySelector('[data-action="recognition-apply"]').disabled = !chordRecognition || ui('recognized-name').value === '';
-    });
-    listen(root.querySelector('.vt-tab-chord'), 'input', e => {
-      drawChordDiagram();
-      if (e.target.dataset.gen) { generatorTheoryControls(); invalidateChordGeneration(); }
-      if (e.target.dataset.chordString || ['chord-name', 'chord-first', 'recognition-spelling'].includes(e.target.dataset.ui))
-        invalidateChordRecognition();
-    });
-    listen(root.querySelector('.vt-tab-chord'), 'submit', e => { e.preventDefault(); applyChordDiagram(); });
-    function libraryControls() {
-      const selected = !!chordLibrary?.chords.some(c => c.name === ui('library-chord').value);
-      ui('library-chord').disabled = libraryBusy || !chordLibrary;
-      ui('library-name').disabled = libraryBusy;
-      for (const action of ['load', 'rename', 'remove'])
-        root.querySelector(`[data-action="library-${action}"]`).disabled = libraryBusy || !selected || !chordTarget;
-      root.querySelector('[data-action="library-add"]').disabled = libraryBusy || !chordLibrary || !chordTarget;
-      root.querySelector('[data-action="library-refresh"]').disabled = libraryBusy;
-    }
-    function showChordLibrary(document, selected = ui('library-chord').value) {
-      chordLibrary = document;
-      const placeholder = text('option', document.chords.length ? 'Choose a saved shape' : 'No saved shapes'); placeholder.value = '';
-      ui('library-chord').replaceChildren(placeholder, ...document.chords.map(c => {
-        const option = text('option', `${c.name} · ${c.frets.length} strings`); option.value = c.name; return option;
-      }));
-      ui('library-chord').value = document.chords.some(c => c.name === selected) ? selected : '';
-    }
-    async function libraryRequest(edit = null) {
-      const response = await fetch('/api/chord_library', edit ? {method: 'POST',
-        headers: {'content-type': 'application/json'}, body: JSON.stringify(edit)} : {});
-      const document = await response.json();
-      if (!response.ok || document.error) throw new Error(document.error || `Library request failed (${response.status}).`);
-      return document;
-    }
-    async function refreshChordLibrary() {
-      if (libraryBusy) return;
-      libraryBusy = true; libraryControls(); ui('library-status').textContent = 'Loading library…';
-      try {
-        const document = await libraryRequest(); if (destroyed) return;
-        showChordLibrary(document);
-        ui('library-status').textContent = `${chordLibrary.chords.length} saved shape(s). Loading does not edit the song.`;
-      } catch (e) { chordLibrary = null; if (!destroyed) ui('library-status').textContent = e.message; }
-      finally { libraryBusy = false; if (!destroyed) libraryControls(); }
-    }
-    async function editChordLibrary(op) {
-      if (libraryBusy || !chordLibrary || !chordTarget) return;
-      try {
-        const name = ui('library-name').value;
-        if (op !== 'remove' && (!name.trim() || [...name].length > 4096))
-          throw new Error('Use a nonblank library name of at most 4096 characters.');
-        const selected = ui('library-chord').value;
-        const edit = {op, revision: chordLibrary.revision, ...(op === 'add' ? {chord: {...readChordDiagram(), name}} :
-          op === 'rename' ? {name: selected, new_name: name} : {name: selected})};
-        libraryBusy = true; libraryControls(); ui('library-status').textContent = 'Saving library…';
-        const document = await libraryRequest(edit); if (destroyed) return;
-        showChordLibrary(document, op === 'remove' ? '' : name);
-        ui('library-status').textContent = 'Library saved immediately. Song and draft unchanged; Cancel will not undo this library change.';
-      } catch (e) { if (!destroyed) ui('library-status').textContent = e.message; }
-      finally { libraryBusy = false; if (!destroyed) libraryControls(); }
-    }
-    function loadLibraryChord() {
-      if (libraryBusy || !chordTarget) return;
-      try {
-        const stored = chordLibrary?.chords.find(c => c.name === ui('library-chord').value);
-        if (!stored) throw new Error('Choose a saved shape first.');
-        const chord = clone(stored);
-        if (chord.frets.length !== chordTarget.strings)
-          throw new Error(`This shape has ${chord.frets.length} strings; the selected track has ${chordTarget.strings}. No strings were added or removed.`);
-        if (chord.first_fret > chordTarget.maxFret || chord.frets.some(f => f > chordTarget.maxFret))
-          throw new Error(`This shape exceeds the selected track's maximum fret ${chordTarget.maxFret}. The draft was not changed.`);
-        ui('chord-name').value = chord.name; ui('chord-first').value = chord.first_fret;
-        for (const input of ui('chord-strings').querySelectorAll('input')) {
-          const fret = chord.frets[+input.dataset.chordString - 1]; input.value = fret < 0 ? 'X' : fret;
-        }
-        drawChordDiagram();
-        invalidateChordRecognition();
-        ui('library-status').textContent = 'Loaded a copy into the draft. Tuning and capo are not stored with this shape; review the frets before applying.';
-      } catch (e) { ui('library-status').textContent = e.message; }
-    }
-    listen(ui('chord-library'), 'toggle', () => { if (ui('chord-library').open) refreshChordLibrary(); });
-    listen(ui('library-chord'), 'change', () => {
-      const chord = chordLibrary?.chords.find(c => c.name === ui('library-chord').value);
-      if (chord) ui('library-name').value = chord.name;
-      libraryControls();
-    });
-    const curvePresets = {
-      bend: [
-        ['Bend', [[0, 0], [6, 4], [12, 4]]],
-        ['Bend and release', [[0, 0], [3, 4], [6, 4], [9, 0], [12, 0]]],
-        ['Bend, release, bend', [[0, 0], [2, 4], [4, 4], [6, 0], [8, 0], [10, 4], [12, 4]]],
-        ['Prebend', [[0, 4], [12, 4]]],
-        ['Prebend and release', [[0, 4], [4, 4], [8, 0], [12, 0]]]
-      ],
-      tremolo_bar: [
-        ['Dip', [[0, 0], [6, -2], [12, 0]]],
-        ['Dive', [[0, 0], [9, -2], [12, -2]]],
-        ['Release up', [[0, -2], [9, -2], [12, 0]]],
-        ['Inverted dip', [[0, 0], [6, 2], [12, 0]]],
-        ['Return', [[0, 0], [9, 2], [12, 2]]],
-        ['Release down', [[0, 2], [9, 2], [12, 0]]]
-      ]
-    };
-    function curvePoints() {
-      const input = ui('curve-points').value.trim();
-      const points = input ? input.split(/[,\n]+/).map(part => {
-        const match = /^\s*(\d+)\s*:\s*(-?\d+)\s*$/.exec(part);
-        if (!match) throw new Error('Use position:value pairs separated by commas or new lines.');
-        return {position: Number(match[1]), value: Number(match[2])};
-      }) : [];
-      const low = curveTarget.flag === 'bend' ? 0 : -12;
-      if (points.length > 129 || points.some((p, i) => p.position > 12 || p.value < low || p.value > 12 ||
-        i && p.position < points[i - 1].position)) throw new Error(`Use at most 129 points in time order: positions 0–12, values ${low}–12. Equal positions are allowed.`);
-      return points;
-    }
-    function drawCurve() {
-      try {
-        const points = curvePoints(), low = curveTarget.flag === 'bend' ? 0 : -12;
-        const x = p => 25 + p * 310 / 12, y = v => 115 - (v - low) * 100 / (12 - low);
-        ui('curve-preview').innerHTML = `<path d="M25 15V115H335 M25 ${y(0)}H335" fill="none" stroke="currentColor" opacity=".4"/>
-          <polyline points="${points.map(p => `${x(p.position)},${y(p.value)}`).join(' ')}" fill="none" stroke="currentColor" stroke-width="2"/>
-          ${points.map(p => `<circle cx="${x(p.position)}" cy="${y(p.value)}" r="3" fill="currentColor"/>`).join('')}
-          <text x="25" y="135" fill="currentColor">0</text><text x="320" y="135" fill="currentColor">12</text>`;
-        ui('curve-status').textContent = `${points.length} point${points.length === 1 ? '' : 's'}. Changes apply only when saved.`;
-      } catch (e) { ui('curve-preview').replaceChildren(); ui('curve-status').textContent = e.message; }
-    }
-    function openCurve(flag) {
-      const b = current(), notes = noteRange() ? rangeNotes() : b?.notes.filter(n => chosen === 'chord' || selectedNotes.get(b.id)?.has(n.id)) || [];
-      if (busy || rawSelected || !view?.native || !view?.editable || !notes.length) return;
-      curveTarget = {flag, song: view.song, revision: view.revision, pattern: view.pattern,
-        notes: notes.map(n => ({beat: b?.id, id: n.id})),
-        selection: noteRange() ? clone(selectedGroups()) : null, track, voice};
-      ui('curve-title').textContent = (flag === 'bend' ? 'Bend' : 'Tremolo bar') + ` · ${notes.length} selected note${notes.length === 1 ? '' : 's'}`;
-      ui('curve-help').textContent = `Positions run from 0 (start) to 12 (end). Values are ${flag === 'bend' ? 'quarter tones, 0–12 (4 = two semitones)' : 'semitones, −12–12'}. Duplicate positions preserve abrupt changes.`;
-      ui('curve-preset').replaceChildren(...[['Custom', null], ...curvePresets[flag]].map(([name], i) => {
-        const option = text('option', name); option.value = i - 1; return option;
-      }));
-      const existing = notes[0][flag];
-      const same = notes.every(n => JSON.stringify(n[flag]) === JSON.stringify(existing));
-      const points = same && existing != null ? existing.points : curvePresets[flag][0][1].map(([position, value]) => ({position, value}));
-      ui('curve-preset').value = existing != null && same ? '-1' : '0';
-      ui('curve-points').value = points.map(p => `${p.position}:${p.value}`).join(', ');
-      root.querySelector('.vt-tab-curve').hidden = false; drawCurve(); ui('curve-points').focus();
-      if (!same) ui('curve-status').textContent = 'Selected notes have different curves. Applying replaces each selected note’s curve.';
-    }
-    async function applyCurve(remove = false) {
-      if (!curveTarget || busy) return;
-      if (curveTarget.song !== view.song || curveTarget.revision !== view.revision) return status('The song changed while this curve was open. Reopen the curve before saving.');
-      try {
-        const value = remove ? null : {points: curvePoints()};
-        const saved = curveTarget.selection ? await commandBeats('set_expression', {
-          selection: curveTarget.selection, track: curveTarget.track, voice: curveTarget.voice,
-          changes: {[curveTarget.flag]: value}}) : await commit({op: 'notes_set', pattern: curveTarget.pattern,
-          notes: curveTarget.notes.map(n => ({beat: n.beat, note: {id: n.id, [curveTarget.flag]: value}}))});
-        if (saved) closePanel('curve');
-      } catch (e) { ui('curve-status').textContent = e.message; }
-    }
-    listen(ui('curve-preset'), 'change', () => {
-      const preset = curvePresets[curveTarget.flag][+ui('curve-preset').value];
-      if (preset) { ui('curve-points').value = preset[1].map(p => p.join(':')).join(', '); drawCurve(); }
-    });
-    listen(ui('curve-points'), 'input', () => { ui('curve-preset').value = '-1'; drawCurve(); });
-    listen(root.querySelector('.vt-tab-curve'), 'submit', e => { e.preventDefault(); applyCurve(); });
     function toggleTie() {
       if (rawSelected) return status('Adopt this Pattern note before editing its notation.');
       const b = current(), n = b?.notes.find(n => n.string === string);
@@ -3055,11 +3102,7 @@
     // Every side panel (Track setup, Lyrics, chord diagram, pitch curve, Transpose, Measures) opens, toggles and closes
     // here: one ✕ Close at its top, Escape, and its toolbar button toggling it. A panel's own state goes in panelCleanup.
     const panel = name => root.querySelector(`form.vt-tab-panel[data-panel="${name}"]`);
-    const panelCleanup = {
-      lyrics: () => { lyricsTarget = null; },
-      chord: () => { chordTarget = null; invalidateChordRecognition(); invalidateChordGeneration(); },
-      curve: () => { curveTarget = null; },
-    };
+    const panelCleanup = modals.cleanup;
     function closePanel(name) {
       const form = panel(name);
       if (!form || form.hidden) return;
@@ -3500,15 +3543,15 @@
       undo: () => host.undo(false), redo: () => host.undo(true), play: () => host.transport(selection()), preview,
       chord: () => choose(at, string, true), setup: () => togglePanel('setup', () => { setup(); ui('tuning').focus(); }),
       'new-track': () => setup(true), 'close-setup': () => closePanel('setup'),
-      'chord-diagram': () => togglePanel('chord', openChordDiagram),'remove-chord-diagram': () => applyChordDiagram(true),
-      'chord-notes': replaceChordNotes,
-      'chord-recognize': recognizeChordNames, 'recognition-apply': applyRecognizedName,
-      'chord-generate': generateChordShapes,
-      lyrics: () => togglePanel('lyrics', openLyrics), 'lyrics-remove': () => saveLyrics(true), 'lyrics-close': () => closePanel('lyrics'), 'close-lyrics': () => closePanel('lyrics'), 'close-chord': () => closePanel('chord'),
-      'library-refresh': refreshChordLibrary, 'library-load': loadLibraryChord,
-      'library-add': () => editChordLibrary('add'), 'library-rename': () => editChordLibrary('rename'),
-      'library-remove': () => editChordLibrary('remove'),
-      'close-chord-diagram': closeChordDiagram,
+      'chord-diagram': () => togglePanel('chord', modals.openChordDiagram),'remove-chord-diagram': () => modals.applyChordDiagram(true),
+      'chord-notes': modals.replaceChordNotes,
+      'chord-recognize': modals.recognizeChordNames, 'recognition-apply': modals.applyRecognizedName,
+      'chord-generate': modals.generateChordShapes,
+      lyrics: () => togglePanel('lyrics', modals.openLyrics), 'lyrics-remove': () => modals.saveLyrics(true), 'lyrics-close': () => closePanel('lyrics'), 'close-lyrics': () => closePanel('lyrics'), 'close-chord': () => closePanel('chord'),
+      'library-refresh': modals.refreshChordLibrary, 'library-load': modals.loadLibraryChord,
+      'library-add': () => modals.editChordLibrary('add'), 'library-rename': () => modals.editChordLibrary('rename'),
+      'library-remove': () => modals.editChordLibrary('remove'),
+      'close-chord-diagram': modals.closeChordDiagram,
       'delete-track': async () => { const remove_notes = ui('remove-notes').checked; ui('remove-notes').checked = false; if (await commit({action: 'track_remove', track, remove_notes})) closePanel('setup'); },
       measures: () => togglePanel('measures', () => { drawMeasures(); loadMeasure(); measureOps(true); panel('measures').hidden = false; }),
       'measure-add-before': () => measureCommand({action: 'measure_add', at: opsSpan()[0]}),
@@ -3534,7 +3577,7 @@
       staccato: () => toggleTechnique('staccato'), 'palm-mute': () => toggleTechnique('palm_mute'), dead: () => toggleTechnique('dead'),
       'let-ring': () => toggleTechnique('let_ring'), 'fade-in': () => toggleTechnique('fade_in'), grace: applyGrace,
       'tap-slap-pop': applyTapSlapPop,
-      vibrato: () => toggleTechnique('vibrato'), bend: () => togglePanel('curve', () => openCurve('bend')), 'tremolo-bar': () => togglePanel('curve', () => openCurve('tremolo_bar')),
+      vibrato: () => toggleTechnique('vibrato'), bend: () => togglePanel('curve', () => modals.openCurve('bend')), 'tremolo-bar': () => togglePanel('curve', () => modals.openCurve('tremolo_bar')),
       slide: () => toggleTechnique('slide'),
       ghost: () => toggleTechnique('ghost'), accent: () => toggleTechnique('accent'),
       'heavy-accent': () => toggleTechnique('heavy_accent'), hammer: () => toggleTechnique('hammer'),
@@ -3548,7 +3591,7 @@
         if (value) beat.text = value; else delete beat.text;
         return commit({op: 'beat_set', pattern: view.pattern, beat});
       },
-      'remove-curve': () => applyCurve(true), 'close-curve': () => closePanel('curve'),
+      'remove-curve': () => modals.applyCurve(true), 'close-curve': () => closePanel('curve'),
       cut: () => commandBeats('cut'), repeat: () => commandBeats('repeat'),
       print: () => { if (host.printPreview) return host.printPreview({previewChannel}); status('Print preview is unavailable in this host.'); },
       'track-first': () => navigateTrack('first'), 'track-previous': () => navigateTrack('previous'),
@@ -4296,7 +4339,7 @@
     }
     function setPlayhead(p) {
       playhead = p;
-      markPlayhead(); commandControls(); lyricsControls();
+      markPlayhead(); commandControls(); modals.lyricsControls();
       const label = view ? `${rawPreview() ? 'Selected' : 'Editing'} ${view.order + 1}/${view.orders.length} · ${view.pattern}${occurrence() ? ' · ' + occurrence() : ''}` +
         (p ? ` · Playing ${p.o + 1}/${view.orders.length}${p.pass ? ` · pass ${p.pass}` : ''}` : '') : '';
       if (ui('order-context').textContent !== label) ui('order-context').textContent = label;
@@ -4451,7 +4494,7 @@
     field('subtitle').value = [credits.artist, credits.album, credits.date, credits.transcriber && `Transcribed by ${credits.transcriber}`].filter(Boolean).join(' · ');
     field('composer').value = credits.author || '';
     let timeline, tracks;
-    function failed(error) { printButton.disabled = true; imagesReady(false); pages.replaceChildren(); status.textContent = `Cannot print: ${error.message || error}`; }
+    function failed(error) { printButton.disabled = true; imagesReady(false); pages.replaceChildren(); document.body.dataset.failure = String(error.message || error); status.textContent = `Cannot print: ${error.message || error}`; }
     try {
       if (!Number.isInteger(previewChannel) || previewChannel < -2 || previewChannel >= view.channels.length) throw new Error('Invalid preview channel.');
       timeline = !view.native && !Object.keys(view.score?.tracks || {}).length ? trackerTimeline(view, previewChannel) : printTimeline(view);

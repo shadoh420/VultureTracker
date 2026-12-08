@@ -8,17 +8,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-try:
-    from playwright.sync_api import sync_playwright
-except ImportError:  # pragma: no cover
-    sync_playwright = None
+from tests import page_fixture
 from vulturetracker import gui
 from vulturetracker.server import Handler, _Server
 from vulturetracker.wavload import write_wav
 from tests.test_gui import SONG_BLOCK, sine, RATE
 
 
-@unittest.skipIf(sync_playwright is None, 'playwright not installed')
+@page_fixture.skip_without_playwright
 class TestFeatures080Page(unittest.TestCase):
     def test_openmpt_clipboard_both_ways(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(gui, 'remember_song'):
@@ -33,11 +30,10 @@ class TestFeatures080Page(unittest.TestCase):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             errors = []
             try:
-                with sync_playwright() as pw:
-                    browser = pw.chromium.launch(executable_path=os.environ.get('VT_CHROMIUM') or None)
-                    url = f'http://127.0.0.1:{server.server_address[1]}/?token={server.token}'
-                    context = browser.new_context(viewport={'width': 1700, 'height': 1100})
-                    context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=url[:-1])
+                origin = f'http://127.0.0.1:{server.server_address[1]}'
+                url = f'{origin}/?token={server.token}'
+                with page_fixture.browser_context(viewport={'width': 1700, 'height': 1100}) as context:
+                    context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=origin)
                     page = context.new_page()
                     page.on('pageerror', lambda e: errors.append(str(e)))
                     page.goto(url)
@@ -65,7 +61,8 @@ class TestFeatures080Page(unittest.TestCase):
                     page.evaluate("t=>navigator.clipboard.writeText(t)", 'ModPlug Tracker  IT\r\nOrders: 0,1\r\nRows: 2\r\n'
                                   '|D-502v32...|...........\r\n|===........|E-501...B..\r\nRows: 1\r\n|F-501......|...........\r\n')
                     page.keyboard.press('Control+V')
-                    page.wait_for_function("!EDQ.n && PAT.rows[1][1].startsWith('E-5')")
+                    # PAT.key: the pattern has reloaded after the edit (until then PAT.revision is unset and Ctrl+C copies nothing)
+                    page.wait_for_function("!EDQ.n && PAT.key !== null && PAT.rows[1][1].startsWith('E-5')")
                     self.assertEqual(page.evaluate('PAT.rows.slice(0,3).map(r=>r.join(" | "))'),
                                      ['D-5 02 v32 ... | ... .. ... ...', '=== .. ... ... | E-5 01 ... B00',
                                       '... .. ... ... | C-5 02 ... ...'])
@@ -74,13 +71,15 @@ class TestFeatures080Page(unittest.TestCase):
                     page.evaluate("t=>navigator.clipboard.writeText(t)", 'ModPlug Tracker  IT\r\n|F-501v10...|G-502......\r\n')
                     page.evaluate('CUR.row=2;CUR.ch=0;renderPat()')
                     page.keyboard.press('Control+Shift+V')
-                    page.wait_for_function("!EDQ.n && PAT.rows[2][0].startsWith('F-5')")
+                    page.wait_for_function("!EDQ.n && PAT.key !== null && PAT.rows[2][0].startsWith('F-5')")
                     self.assertIn('F-5 01 v10 ... | C-5 02 ... ...', song.read_text())
                     # and back: Ctrl+C puts OpenMPT's format on the system clipboard
                     page.evaluate("SEL={o:0,a:{row:0,ch:0,col:0},b:{row:1,ch:1,col:4}};renderPat()")
                     page.keyboard.press('Control+C')
-                    page.wait_for_function("async()=> (await navigator.clipboard.readText()).includes('|D-502v32...|')")
-                    self.assertEqual(page.evaluate('navigator.clipboard.readText()'),
+                    # wait_for_function does not await an async predicate (a Promise is truthy), so poll in one evaluate
+                    self.assertEqual(page.evaluate("""async()=>{for(let i=0;i<100;i++){const t=await navigator.clipboard.readText();
+                        if(t.includes('|D-502v32...|'))return t;await new Promise(r=>setTimeout(r,50))}
+                        return navigator.clipboard.readText()}"""),
                                      'ModPlug Tracker  IT\r\n|D-502v32...|...........\r\n|===........|E-501...B..\r\n')
                     # the computer's piano keys with CHORD (OpenMPT's way): keys struck together go in as one chord, written
                     # 60 ms after the last, while they are still held
@@ -118,7 +117,6 @@ class TestFeatures080Page(unittest.TestCase):
                     self.assertTrue(page.evaluate(f"PAT.rows[3][0].startsWith('{z}')"))
                     self.assertIn(page.evaluate('PAT.rows[3].join(" | ")'), song.read_text())
                     self.assertEqual(errors, [])
-                    browser.close()
             finally:
                 server.shutdown()
                 server.server_close()
@@ -143,9 +141,8 @@ class TestFeatures080Page(unittest.TestCase):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             errors = []
             try:
-                with sync_playwright() as pw:
-                    browser = pw.chromium.launch(executable_path=os.environ.get('VT_CHROMIUM') or None)
-                    page = browser.new_page(viewport={'width': 1700, 'height': 1100})
+                with page_fixture.browser_context(viewport={'width': 1700, 'height': 1100}) as context:
+                    page = context.new_page()
                     page.on('pageerror', lambda e: errors.append(str(e)))
                     page.goto(f'http://127.0.0.1:{server.server_address[1]}/?token={server.token}')
                     page.wait_for_function('S?.song?.facts && PAT.rows')
@@ -165,7 +162,6 @@ class TestFeatures080Page(unittest.TestCase):
                     # velocity 100 on OpenMPT's curve (squared): v40
                     self.assertIn('C-5 01 v40 ... | E-5 01 v40 ... | G-5 01 v40 ... | C-6 01 v40 ...', song.read_text())
                     self.assertEqual(errors, [])
-                    browser.close()
             finally:
                 server.shutdown()
                 server.server_close()

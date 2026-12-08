@@ -9,6 +9,7 @@ from vulturetracker import api
 from vulturetracker.wavload import write_wav
 from tests.test_engine import NODE, ROOT, SWAP_JS
 from tests.test_gui import sine
+from tests.page_fixture import skip_without_playwright
 from tests import test_tablature_page as page_helpers, test_tablature_sync as sync_helpers
 from tests.test_tablature_sync import complete_song_seed
 
@@ -153,6 +154,7 @@ def run_rehearsal(page, song_path, first=25, last=25, expected_order=None):
             'to': span['toAt'], 'ramped_percent': percent, 'source_unchanged': True}
 
 
+@skip_without_playwright
 class TestRehearsalPage(unittest.TestCase):
     page = page_helpers.TestTablaturePage.page
 

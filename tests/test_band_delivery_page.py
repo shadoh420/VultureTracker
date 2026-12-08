@@ -6,12 +6,14 @@ import tempfile
 import unittest
 from unittest import mock
 
+from tests.page_fixture import skip_without_playwright
 from tests import test_score_collection_page as helpers
 from tests.test_tablature_sync import complete_song_seed
 from vulturetracker import api
 from vulturetracker.wavload import read_wav
 
 
+@skip_without_playwright
 class TestBandDeliveryPage(unittest.TestCase):
     page = helpers.TestScoreCollectionPage.page
     muted_page = helpers.TestScoreCollectionPage.muted_page

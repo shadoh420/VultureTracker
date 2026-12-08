@@ -127,7 +127,8 @@ class TestComplexEngravingPage(unittest.TestCase):
             preview.close()
             if evidence:
                 page.set_viewport_size(dict(width=1920, height=1080))
-                page.wait_for_timeout(300)
+                page.wait_for_function("window.innerWidth === 1920 && (!window.tabRenderApi || tabRenderApi.boundsLookup?.isFinished)")
+                page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
                 page.evaluate("document.querySelector('#t-tab').scrollTop=0;document.querySelector('.vt-tab').scrollTop=0")
                 page.screenshot(path=str(path / 'dense-editor-1920.png'), full_page=True)
             self.assertEqual(state.song_path.read_bytes(), original)
@@ -174,20 +175,22 @@ class TestComplexEngravingPage(unittest.TestCase):
                 page.screenshot(path=str(path / 'long-chords.png'), full_page=True)
                 # Isolate the native chord-chart padding, without changing the
                 # music, font or beat-label spring widths.
+                before_renders = page.evaluate("window.tabRenderCount || 0")
                 page.evaluate("""() => {
                     const a=tabRenderApi;
                     window.savedChordPadding=a.settings.display.resources.engravingSettings.chordDiagramPaddingX;
                     a.settings.display.resources.engravingSettings.chordDiagramPaddingX=5;
                     a.updateSettings(); a.renderScore(tabRendered);
                 }""")
-                page.wait_for_timeout(150)
+                page.wait_for_function("n => (window.tabRenderCount || 0) > n && tabRenderApi.boundsLookup?.isFinished", arg=before_renders)
                 page.screenshot(path=str(path / 'long-chords-native-padding-debug.png'), full_page=True)
+                before_renders = page.evaluate("window.tabRenderCount || 0")
                 page.evaluate("""() => {
                     const a=tabRenderApi;
                     a.settings.display.resources.engravingSettings.chordDiagramPaddingX=savedChordPadding;
                     a.updateSettings(); a.renderScore(tabRendered);
                 }""")
-                page.wait_for_timeout(150)
+                page.wait_for_function("n => (window.tabRenderCount || 0) > n && tabRenderApi.boundsLookup?.isFinished", arg=before_renders)
                 helpers.lyric_boxes(page, '.vt-tab-score', list(names) + list(names) * 8)
             preview = page.context.browser.new_page()
             preview.goto(self.print_url(page, state))

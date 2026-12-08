@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from vulturetracker import api, gui, tablature, tgimport, gpexport, gpimport
+from tests.page_fixture import skip_without_playwright
 from tests.test_tablature_sync import complete_song_seed
 from tests.test_gui import RATE, sine
 from vulturetracker.wavload import write_wav
@@ -54,6 +55,7 @@ class TestRehearsalCredits(unittest.TestCase):
         self.assertEqual(tgimport.read_tg(data)[0]['score']['metadata'],value)
 
 
+@skip_without_playwright
 class TestRehearsalDeliveryPage(unittest.TestCase):
     def test_properties_template_and_print(self):
         from tests import test_tablature_page as page_tests

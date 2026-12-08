@@ -8,6 +8,7 @@ from pathlib import Path
 import mido
 
 from vulturetracker import api, export, gpimport, gpexport, gui, midiimport, tablature, tgimport
+from tests.page_fixture import skip_without_playwright
 from tests import test_gpx
 from tests import test_tablature_page as tab_page
 
@@ -170,6 +171,7 @@ class TestRealInterchange(unittest.TestCase):
                 self.assertEqual(sounding(tgimport.read_tg(data)[0]), sounding(song))
 
 
+@skip_without_playwright
 class TestRealInterchangePage(unittest.TestCase):
     page = tab_page.TestTablaturePage.page
     muted_page = tab_page.TestTablaturePage.muted_page

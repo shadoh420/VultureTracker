@@ -19,12 +19,11 @@ from vulturetracker import gui, server
 from vulturetracker.library import read_audio
 from vulturetracker.wavload import write_wav
 
+from tests import page_fixture
 from tests.test_gui import RATE, SONG_BLOCK, SONG_INS, sine
 
-try:
-    from playwright.sync_api import Error as PlaywrightError, sync_playwright
-except ImportError:  # pragma: no cover
-    sync_playwright = None
+PlaywrightError = page_fixture.PlaywrightError
+sync_playwright = page_fixture.sync_playwright
 
 HTML = gui.HTML.read_text(encoding="utf-8")
 
@@ -45,101 +44,93 @@ class TestPage(unittest.TestCase):
             srv = server._Server(("127.0.0.1", 0), server.Handler)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             try:
-                with sync_playwright() as p:
-                    exe = os.environ.get("VT_CHROMIUM")
-                    try:
-                        browser = p.chromium.launch(**({"executable_path": exe} if exe else {}))
-                    except PlaywrightError as e:
-                        self.skipTest(f"no browser: {str(e).splitlines()[0]}")
-                    try:
-                        page = browser.new_page()
-                        errors = []
-                        page.on("pageerror", lambda e: errors.append(str(e)))
-                        page.goto(f"http://127.0.0.1:{srv.server_address[1]}/?token={srv.token}")
-                        page.wait_for_function("typeof S !== 'undefined' && S && S.song && S.chat")
-                        page.evaluate("document.body.classList.add('agent-on');AG.view='set';renderAgent()")
-                        self.assertEqual(page.locator("#ag-provider option").count(), 7)
-                        page.select_option("#ag-provider", "gemini")
-                        self.assertEqual(page.input_value("#ag-model"), "gemini-3.8-flash")
-                        self.assertTrue(page.is_disabled("#ag-base"))
-                        self.assertFalse(page.is_visible("#ag-find"))
-                        page.fill("#ag-key", "fixture-key")
-                        page.evaluate("document.activeElement.blur();renderAgent()")
-                        self.assertEqual(page.input_value("#ag-key"), "fixture-key")
-                        self.assertEqual(page.input_value("#ag-provider"), "gemini")
-                        page.evaluate("agSave()")
-                        self.assertEqual(agent.load_settings()["provider"], "gemini")
-                        page.click("#ag-v-set")
-                        page.select_option("#ag-provider", "lmstudio")
-                        self.assertEqual(page.input_value("#ag-base"), "http://localhost:1234/v1")
-                        self.assertEqual(page.input_value("#ag-key"), "")
-                        page.select_option("#ag-provider", "ollama")
-                        self.assertEqual(page.input_value("#ag-base"), "http://localhost:11434/v1")
-                        page.fill("#ag-base", f"http://127.0.0.1:{port}/v1")
-                        page.click("#ag-find")
-                        page.wait_for_function("document.getElementById('ag-model-status').textContent.startsWith('Connected')")
-                        self.assertEqual(page.input_value("#ag-model"), "local-tool-model")
-                        self.assertTrue(page.is_visible("#ag-model-pick"))
-                        page.evaluate("renderAgent()")
-                        self.assertEqual(page.input_value("#ag-provider"), "ollama")
-                        page.evaluate("agSave()")
-                        self.assertEqual(agent.load_settings()["model"], "local-tool-model")
-                        self.assertFalse(agent.public_settings()["has_key"])
-                        # A real Gemini reply: bold text spans an inline code fragment. Code must stay literal,
-                        # and model-authored HTML must remain inert while the surrounding emphasis renders.
-                        rendered = page.evaluate("""text=>{
-                          AG.view='chat';S.chat.messages=[{role:'agent',text}];renderAgent();
-                          const tx=document.querySelector('.agm.agent .tx');
-                          return {bold:[...tx.querySelectorAll('b')].map(x=>x.textContent),
-                            code:[...tx.querySelectorAll('code')].map(x=>x.textContent),
-                            italic:[...tx.querySelectorAll('i')].map(x=>x.textContent),
-                            images:tx.querySelectorAll('img').length,text:tx.textContent};
-                        }""", "1. **Initial read (`p2`, row 1)**: `**literal**`\n__Also bold__ and *italic*.\n<img src=x onerror=alert(1)>")
-                        self.assertEqual(rendered["bold"], ["Initial read (p2, row 1)", "Also bold"])
-                        self.assertEqual(rendered["code"], ["p2", "**literal**"])
-                        self.assertEqual(rendered["italic"], ["italic"])
-                        self.assertEqual(rendered["images"], 0)
-                        self.assertIn("<img src=x onerror=alert(1)>", rendered["text"])
-                        # Real controls against the HTTP handler; model replies are local test doubles.
-                        with mock.patch.object(gui, 'CHAT', agent.Chat()) as chat:
-                            chat.provider=('ollama',f'http://127.0.0.1:{port}/v1','local-tool-model')
-                            chat.history=[{'role':'system','content':agent.SYSTEM},
-                                          {'role':'user','content':'Keep the drums. '*300}]
-                            chat.display=[{'role':'you','text':'Keep the drums.'}]
-                            page.wait_for_function('S.chat.can_compact && !S.chat.busy')
-                            self.assertIn('Context ~',page.inner_text('#ag-tokens'))
-                            reply={'choices':[{'finish_reason':'stop','message':{'role':'assistant','content':'Keep the approved drums.'}}]}
-                            with mock.patch.object(agent,'compatible_request',return_value=reply):
-                                page.click('#ag-compact')
-                                page.wait_for_function("S.chat.messages.some(m=>m.text.startsWith('Context compacted.')) && !S.chat.busy")
-                                self.assertNotIn("Keep the approved drums.", page.inner_text("#ag-msgs"))
-                            started,release=threading.Event(),threading.Event()
-                            def delayed(*args):
-                                started.set();release.wait(5)
-                                return reply
-                            try:
-                                with mock.patch.object(agent,'compatible_request',side_effect=delayed):
-                                    page.fill('#ag-in','Work on channel 9')
-                                    page.click('#ag-send')
-                                    page.wait_for_function('S.chat.busy')
-                                    self.assertTrue(started.wait(2))
-                                    self.assertTrue(page.is_disabled('#ag-compact'))
-                                    self.assertTrue(page.is_disabled('#ag-send'))
-                                    page.fill('#ag-in','Preserve this draft')
-                                    page.press('#ag-in','Enter')
-                                    self.assertEqual(page.input_value('#ag-in'),'Preserve this draft')
-                                    page.click('#ag-stop')
-                                    page.wait_for_function("!S.chat.busy && S.chat.messages.some(m=>m.text.startsWith('Stopped.'))")
-                                    self.assertTrue(page.is_disabled('#ag-stop'))
-                                    self.assertFalse(page.is_disabled('#ag-send'))
-                                    self.assertEqual(page.input_value('#ag-in'),'Preserve this draft')
-                            finally:
-                                release.set()
-                            if os.environ.get('VT_AGENT_SCREENSHOT'):
-                                page.screenshot(path=os.environ['VT_AGENT_SCREENSHOT'])
-                        self.assertEqual(errors, [])
-                    finally:
-                        browser.close()
+                with page_fixture.browser_context() as context:
+                    page = context.new_page()
+                    errors = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(f"http://127.0.0.1:{srv.server_address[1]}/?token={srv.token}")
+                    page.wait_for_function("typeof S !== 'undefined' && S && S.song && S.chat")
+                    page.evaluate("document.body.classList.add('agent-on');AG.view='set';renderAgent()")
+                    self.assertEqual(page.locator("#ag-provider option").count(), 7)
+                    page.select_option("#ag-provider", "gemini")
+                    self.assertEqual(page.input_value("#ag-model"), "gemini-3.8-flash")
+                    self.assertTrue(page.is_disabled("#ag-base"))
+                    self.assertFalse(page.is_visible("#ag-find"))
+                    page.fill("#ag-key", "fixture-key")
+                    page.evaluate("document.activeElement.blur();renderAgent()")
+                    self.assertEqual(page.input_value("#ag-key"), "fixture-key")
+                    self.assertEqual(page.input_value("#ag-provider"), "gemini")
+                    page.evaluate("agSave()")
+                    self.assertEqual(agent.load_settings()["provider"], "gemini")
+                    page.click("#ag-v-set")
+                    page.select_option("#ag-provider", "lmstudio")
+                    self.assertEqual(page.input_value("#ag-base"), "http://localhost:1234/v1")
+                    self.assertEqual(page.input_value("#ag-key"), "")
+                    page.select_option("#ag-provider", "ollama")
+                    self.assertEqual(page.input_value("#ag-base"), "http://localhost:11434/v1")
+                    page.fill("#ag-base", f"http://127.0.0.1:{port}/v1")
+                    page.click("#ag-find")
+                    page.wait_for_function("document.getElementById('ag-model-status').textContent.startsWith('Connected')")
+                    self.assertEqual(page.input_value("#ag-model"), "local-tool-model")
+                    self.assertTrue(page.is_visible("#ag-model-pick"))
+                    page.evaluate("renderAgent()")
+                    self.assertEqual(page.input_value("#ag-provider"), "ollama")
+                    page.evaluate("agSave()")
+                    self.assertEqual(agent.load_settings()["model"], "local-tool-model")
+                    self.assertFalse(agent.public_settings()["has_key"])
+                    # A real Gemini reply: bold text spans an inline code fragment. Code must stay literal,
+                    # and model-authored HTML must remain inert while the surrounding emphasis renders.
+                    rendered = page.evaluate("""text=>{
+                      AG.view='chat';S.chat.messages=[{role:'agent',text}];renderAgent();
+                      const tx=document.querySelector('.agm.agent .tx');
+                      return {bold:[...tx.querySelectorAll('b')].map(x=>x.textContent),
+                        code:[...tx.querySelectorAll('code')].map(x=>x.textContent),
+                        italic:[...tx.querySelectorAll('i')].map(x=>x.textContent),
+                        images:tx.querySelectorAll('img').length,text:tx.textContent};
+                    }""", "1. **Initial read (`p2`, row 1)**: `**literal**`\n__Also bold__ and *italic*.\n<img src=x onerror=alert(1)>")
+                    self.assertEqual(rendered["bold"], ["Initial read (p2, row 1)", "Also bold"])
+                    self.assertEqual(rendered["code"], ["p2", "**literal**"])
+                    self.assertEqual(rendered["italic"], ["italic"])
+                    self.assertEqual(rendered["images"], 0)
+                    self.assertIn("<img src=x onerror=alert(1)>", rendered["text"])
+                    # Real controls against the HTTP handler; model replies are local test doubles.
+                    with mock.patch.object(gui, 'CHAT', agent.Chat()) as chat:
+                        chat.provider=('ollama',f'http://127.0.0.1:{port}/v1','local-tool-model')
+                        chat.history=[{'role':'system','content':agent.SYSTEM},
+                                      {'role':'user','content':'Keep the drums. '*300}]
+                        chat.display=[{'role':'you','text':'Keep the drums.'}]
+                        page.wait_for_function('S.chat.can_compact && !S.chat.busy')
+                        self.assertIn('Context ~',page.inner_text('#ag-tokens'))
+                        reply={'choices':[{'finish_reason':'stop','message':{'role':'assistant','content':'Keep the approved drums.'}}]}
+                        with mock.patch.object(agent,'compatible_request',return_value=reply):
+                            page.click('#ag-compact')
+                            page.wait_for_function("S.chat.messages.some(m=>m.text.startsWith('Context compacted.')) && !S.chat.busy")
+                            self.assertNotIn("Keep the approved drums.", page.inner_text("#ag-msgs"))
+                        started,release=threading.Event(),threading.Event()
+                        def delayed(*args):
+                            started.set();release.wait(5)
+                            return reply
+                        try:
+                            with mock.patch.object(agent,'compatible_request',side_effect=delayed):
+                                page.fill('#ag-in','Work on channel 9')
+                                page.click('#ag-send')
+                                page.wait_for_function('S.chat.busy')
+                                self.assertTrue(started.wait(2))
+                                self.assertTrue(page.is_disabled('#ag-compact'))
+                                self.assertTrue(page.is_disabled('#ag-send'))
+                                page.fill('#ag-in','Preserve this draft')
+                                page.press('#ag-in','Enter')
+                                self.assertEqual(page.input_value('#ag-in'),'Preserve this draft')
+                                page.click('#ag-stop')
+                                page.wait_for_function("!S.chat.busy && S.chat.messages.some(m=>m.text.startsWith('Stopped.'))")
+                                self.assertTrue(page.is_disabled('#ag-stop'))
+                                self.assertFalse(page.is_disabled('#ag-send'))
+                                self.assertEqual(page.input_value('#ag-in'),'Preserve this draft')
+                        finally:
+                            release.set()
+                        if os.environ.get('VT_AGENT_SCREENSHOT'):
+                            page.screenshot(path=os.environ['VT_AGENT_SCREENSHOT'])
+                self.assertEqual(errors, [])
             finally:
                 srv.shutdown()
                 srv.server_close()
@@ -167,13 +158,8 @@ class TestPage(unittest.TestCase):
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             dialogs = []
             try:
-                with sync_playwright() as p:
-                    exe = os.environ.get("VT_CHROMIUM")
-                    try:
-                        browser = p.chromium.launch(**({"executable_path": exe} if exe else {}))
-                    except PlaywrightError as e:
-                        self.skipTest(f"no browser to drive the page with: {str(e).splitlines()[0]}")
-                    page = browser.new_page()
+                with page_fixture.browser_context() as context:
+                    page = context.new_page()
                     page.on("dialog", lambda dlg: (dialogs.append(dlg.message), dlg.dismiss()))
                     page.goto(f"http://127.0.0.1:{srv.server_address[1]}/?token={srv.token}")
                     page.wait_for_function("typeof S !== 'undefined' && S && S.song && S.song.facts")
@@ -184,7 +170,6 @@ class TestPage(unittest.TestCase):
                     page.click("#song-ch .nm.tv >> nth=0")  # the channel name
                     typed_chan = page.input_value(".typein")
                     page.keyboard.press("Escape")
-                    browser.close()
                 self.assertEqual((dialogs, typed_title, typed_chan), ([], title, chan))
             finally:
                 srv.shutdown()
@@ -214,19 +199,15 @@ class TestPage(unittest.TestCase):
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             dialogs, text = [], lambda: song.read_bytes().decode("utf-8")  # noqa: E731
             try:
-                with sync_playwright() as p:
-                    exe = os.environ.get("VT_CHROMIUM")
-                    try:
-                        browser = p.chromium.launch(**({"executable_path": exe} if exe else {}))
-                    except PlaywrightError as e:
-                        self.skipTest(f"no browser to drive the page with: {str(e).splitlines()[0]}")
-                    page = browser.new_page()
+                with page_fixture.browser_context() as context:
+                    page = context.new_page()
                     page.on("dialog", lambda dlg: (dialogs.append(dlg.message), dlg.dismiss()))
                     page.goto(f"http://127.0.0.1:{srv.server_address[1]}/?token={srv.token}")
                     page.wait_for_function("typeof S !== 'undefined' && S && S.song && S.song.facts")
                     page.evaluate("tab('pattern')")
                     page.wait_for_function("PAT.rows && PAT.rows.length === 4")
-                    settle = lambda: page.wait_for_function("EDQ.n === 0 && PAT.key !== null")  # noqa: E731
+                    # PASTEKEY: Ctrl+V waits for the browser's paste event (or 300 ms) before it edits anything
+                    settle = lambda: page.wait_for_function("EDQ.n === 0 && PAT.key !== null && !PASTEKEY")  # noqa: E731
                     page.evaluate("document.activeElement && document.activeElement.blur()")
                     page.keyboard.press("Control+Space")  # edit mode
                     page.evaluate("$('lv-oct').value = 5; setCursor(0, 1, 0, 0)")
@@ -261,7 +242,6 @@ class TestPage(unittest.TestCase):
                     for _ in range(5):
                         page.keyboard.press("Control+z")
                         settle()
-                    browser.close()
                 self.assertEqual(text(), SONG_BLOCK)
                 self.assertEqual(len(dialogs), 1)
                 self.assertIn("song.tryout.json could not be read", dialogs[0])
@@ -297,13 +277,8 @@ class TestPage(unittest.TestCase):
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             errors = []
             try:
-                with sync_playwright() as p:
-                    exe = os.environ.get("VT_CHROMIUM")
-                    try:
-                        browser = p.chromium.launch(**({"executable_path": exe} if exe else {}))
-                    except PlaywrightError as e:
-                        self.skipTest(f"no browser to drive the page with: {str(e).splitlines()[0]}")
-                    page = browser.new_page(viewport={"width": 1400, "height": 900})
+                with page_fixture.browser_context(viewport={"width": 1400, "height": 900}) as context:
+                    page = context.new_page()
                     page.on("pageerror", lambda e: errors.append(str(e)))
                     page.goto(f"http://127.0.0.1:{srv.server_address[1]}/?token={srv.token}")
                     page.wait_for_function("typeof S !== 'undefined' && S && S.song && S.song.facts")
@@ -329,13 +304,9 @@ class TestPage(unittest.TestCase):
                                            timeout=20000)
                     page.fill("#fx-gpitch", "12")  # GRANULAR: a new WAV of the same length, the slot pointed at it
                     page.click("#t-smp span.btn:text-is('GRANULAR')")
-                    for _ in range(400):
-                        if "granular" in str(st.song["samples"][4].get("file")):
-                            break
-                        time.sleep(0.05)
+                    page.wait_for_function("!EDQ.n && String(S.song?.sample_entries?.['4']?.file || '').includes('granular')", timeout=20000)
                     self.assertIn("granular", str(st.song["samples"][4].get("file")))
                     page.wait_for_function(f"!EDQ.n && W.data && W.data.frames === {2 * frames}", timeout=20000)
-                    browser.close()
                 self.assertEqual(errors, [])
             finally:
                 srv.shutdown()
@@ -363,13 +334,8 @@ class TestPage(unittest.TestCase):
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             errors = []
             try:
-                with sync_playwright() as p:
-                    exe = os.environ.get("VT_CHROMIUM")
-                    try:
-                        browser = p.chromium.launch(**({"executable_path": exe} if exe else {}))
-                    except PlaywrightError as e:
-                        self.skipTest(f"no browser to drive the page with: {str(e).splitlines()[0]}")
-                    page = browser.new_page(viewport={"width": 1400, "height": 900})
+                with page_fixture.browser_context(viewport={"width": 1400, "height": 900}) as context:
+                    page = context.new_page()
                     page.on("pageerror", lambda e: errors.append(str(e)))
                     page.goto(f"http://127.0.0.1:{srv.server_address[1]}/?token={srv.token}")
                     page.wait_for_function("typeof S !== 'undefined' && S && S.song && S.song.facts")
@@ -403,7 +369,6 @@ class TestPage(unittest.TestCase):
                     page.wait_for_function("$('fa-err').textContent.includes('undefined symbol')")
                     page.click("#t-faust span.btn:text-is('EXAMPLE')")
                     page.wait_for_function("$('fa-err').textContent === '' && FA.ctrls.length === 6")
-                    browser.close()
                 self.assertEqual(errors, [])
             finally:
                 srv.shutdown()
@@ -433,13 +398,8 @@ class TestPage(unittest.TestCase):
             errors = []
             level = "(()=>{const a=FA.an,x=new Float32Array(a.fftSize);a.getFloatTimeDomainData(x);let m=0;for(const v of x)m=Math.max(m,Math.abs(v));return m})()"
             try:
-                with sync_playwright() as p:
-                    exe = os.environ.get("VT_CHROMIUM")
-                    try:
-                        browser = p.chromium.launch(**({"executable_path": exe} if exe else {}))
-                    except PlaywrightError as e:
-                        self.skipTest(f"no browser to drive the page with: {str(e).splitlines()[0]}")
-                    page = browser.new_page(viewport={"width": 1400, "height": 900})
+                with page_fixture.browser_context(viewport={"width": 1400, "height": 900}) as context:
+                    page = context.new_page()
                     page.on("pageerror", lambda e: errors.append(str(e)))
                     page.goto(f"http://127.0.0.1:{srv.server_address[1]}/?token={srv.token}")
                     page.wait_for_function("typeof S !== 'undefined' && S && S.song && S.song.facts")
@@ -496,7 +456,6 @@ class TestPage(unittest.TestCase):
                     page.keyboard.up("z")
                     page.wait_for_function("PK.buf && PK.root === 60 && PK.srcs.size === 1", timeout=30000)
                     self.assertEqual(page.evaluate("[$('pt-msg').textContent, Object.keys(FA.held).length]"), ["", 0])
-                    browser.close()
                 self.assertEqual(errors, [])
             finally:
                 srv.shutdown()
@@ -507,39 +466,10 @@ class TestPage(unittest.TestCase):
     @contextlib.contextmanager
     def page_on(self, song_text):
         """(page, State, page errors) on a disposable song served on a free port; the server goes afterwards."""
-        if sync_playwright is None:
-            self.skipTest("playwright not installed")
-        with tempfile.TemporaryDirectory() as tmp:
-            d = Path(tmp)
-            write_wav(d / "a.wav", RATE, [sine(440)])
-            write_wav(d / "b.wav", RATE, [sine(880)])
-            (d / "song.yaml").write_bytes(song_text.encode())
-            st = server.Handler.state = gui.State(d / "song.yaml")
-            srv = server._Server(("127.0.0.1", 0), server.Handler)
-            threading.Thread(target=srv.serve_forever, daemon=True).start()
+        with page_fixture.open_page(song_text, clear_storage=(), check_errors=False) as (page, st, _d):
             errors = []
-            try:
-                with sync_playwright() as p:
-                    exe = os.environ.get("VT_CHROMIUM")
-                    try:
-                        browser = p.chromium.launch(**({"executable_path": exe} if exe else {}))
-                    except PlaywrightError as e:
-                        self.skipTest(f"no browser to drive the page with: {str(e).splitlines()[0]}")
-                    page = browser.new_page(viewport={"width": 1400, "height": 900})
-                    page.on("pageerror", lambda e: errors.append(str(e)))
-                    page.goto(f"http://127.0.0.1:{srv.server_address[1]}/?token={srv.token}")
-                    page.wait_for_function("typeof S !== 'undefined' && S && S.song && S.song.facts")
-                    yield page, st, errors
-                    browser.close()
-            finally:
-                srv.shutdown()
-                srv.server_close()
-                server.Handler.state = None
-                st.close()
-                for _ in range(400):
-                    if not any(r["status"] == "rendering" for r in st.renders.values()):
-                        break
-                    time.sleep(0.05)
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            yield page, st, errors
 
     def test_faust_live_same_pitch_voices(self):
         # audit-100 A3: two keys on one pitch: the live node's key-off went by pitch and let the older voice go
@@ -642,15 +572,20 @@ class TestPage(unittest.TestCase):
             self.assertEqual(errors, [])
 
     def test_page_modules_skip_without_playwright(self):
-        # audit-100 D1: three page modules imported Playwright unguarded: `unittest discover tests` errored without it
-        code = ("import sys, unittest; sys.modules['playwright'] = sys.modules['playwright.sync_api'] = None; "
-                "r = unittest.main(module=None, argv=['x', 'tests.test_features080_page', 'tests.test_release070_page', "
-                "'tests.test_release080_page', 'tests.test_workflow_page'], exit=False).result; "
+        # Every browser page module and mixed browser class must skip cleanly without Playwright installed.
+        code = ("import pathlib, sys, unittest; sys.modules['playwright'] = sys.modules['playwright.sync_api'] = None; "
+                "targets = [f'tests.{p.stem}' for p in sorted(pathlib.Path('tests').glob('test_*_page.py')) "
+                "if p.stem != 'test_page'] + "
+                "['tests.test_page.TestPage.test_agent_provider_setup_and_model_discovery', "
+                "'tests.test_rehearsal_delivery.TestRehearsalDeliveryPage', "
+                "'tests.test_real_interchange.TestRealInterchangePage', "
+                "'tests.test_rehearsal_playback.TestRehearsalPage']; "
+                "r = unittest.main(module=None, argv=['x', *targets], exit=False).result; "
                 "print(len(r.errors), len(r.failures), len(r.skipped), r.testsRun)")
         out = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parent.parent, capture_output=True,
-                             text=True, timeout=120)
+                             text=True, timeout=180)
         errors, failures, skipped, run = map(int, out.stdout.split())
-        self.assertEqual((errors, failures, skipped == run, run > 3), (0, 0, True, True), out.stderr[-800:])
+        self.assertEqual((errors, failures, skipped == run, run > 200), (0, 0, True, True), out.stderr[-1200:])
 
     @mock.patch.dict(os.environ, {"VT_FAKE_AUDIO": "1"})
     def test_record_tab_controls_hold_between_polls(self):
@@ -668,13 +603,8 @@ class TestPage(unittest.TestCase):
             srv = server._Server(("127.0.0.1", 0), server.Handler)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             try:
-                with sync_playwright() as p:
-                    exe = os.environ.get("VT_CHROMIUM")
-                    try:
-                        browser = p.chromium.launch(**({"executable_path": exe} if exe else {}))
-                    except PlaywrightError as e:
-                        self.skipTest(f"no browser to drive the page with: {str(e).splitlines()[0]}")
-                    page = browser.new_page()
+                with page_fixture.browser_context() as context:
+                    page = context.new_page()
                     page.goto(f"http://127.0.0.1:{srv.server_address[1]}/?token={srv.token}")
                     page.wait_for_function("typeof S !== 'undefined' && S && S.song && S.song.facts")
                     page.evaluate("tab('rec')")
@@ -691,7 +621,6 @@ class TestPage(unittest.TestCase):
                     page.wait_for_function("REC.st.status.open && REC.st.status.rate === 48000")
                     time.sleep(0.3)
                     self.assertEqual(page.input_value("#rec-rate"), "48000")
-                    browser.close()
             finally:
                 srv.shutdown()
                 srv.server_close()

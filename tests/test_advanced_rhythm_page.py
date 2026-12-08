@@ -1,10 +1,12 @@
 """Real controls for advanced rhythm; also exercised against the final executable."""
 import json
+from tests.page_fixture import skip_without_playwright
 from tests.test_complex_rhythm_page import TestComplexRhythmPage
 from tests.test_advanced_rhythm import curve_song
 from vulturetracker import api
 
 
+@skip_without_playwright
 class TestAdvancedRhythmPage(TestComplexRhythmPage):
     @staticmethod
     def song():

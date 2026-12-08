@@ -15,6 +15,9 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   exe:
     runs-on: windows-latest
@@ -23,8 +26,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
           cache: pip
@@ -41,7 +44,7 @@ jobs:
         run: python tools/exe_check.py dist/vulturetracker.exe
       - name: Digests
         run: sha256sum dist/vulturetracker.exe dist/ffmpeg.exe dist/vulturetracker-win64.zip
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: vulturetracker-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
           path: |

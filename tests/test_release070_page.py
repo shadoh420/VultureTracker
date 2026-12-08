@@ -8,17 +8,14 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import quote
 
-try:
-    from playwright.sync_api import sync_playwright
-except ImportError:  # pragma: no cover
-    sync_playwright = None
+from tests import page_fixture
 from vulturetracker import api, gui, record
 from vulturetracker.server import Handler, _Server
 from vulturetracker.wavload import write_wav
 from tests.test_gui import SONG_BLOCK, sine, RATE
 
 
-@unittest.skipIf(sync_playwright is None, 'playwright not installed')
+@page_fixture.skip_without_playwright
 class TestRelease070Page(unittest.TestCase):
     @mock.patch.dict(os.environ, {'VT_FAKE_AUDIO': '1'})
     def test_chords_spacing_conversion_recording_and_switch(self):
@@ -40,9 +37,8 @@ class TestRelease070Page(unittest.TestCase):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             errors, dialogs = [], []
             try:
-                with sync_playwright() as pw:
-                    browser = pw.chromium.launch(executable_path=os.environ.get('VT_CHROMIUM') or None)
-                    page = browser.new_page(viewport={'width': 1700, 'height': 1100})
+                with page_fixture.browser_context(viewport={'width': 1700, 'height': 1100}) as context:
+                    page = context.new_page()
                     page.on('pageerror', lambda e: errors.append(str(e)))
                     page.on('dialog', lambda d: (dialogs.append(d.message), d.accept()))
                     page.goto(f'http://127.0.0.1:{server.server_address[1]}/?token={server.token}')
@@ -105,7 +101,6 @@ class TestRelease070Page(unittest.TestCase):
                     self.assertAlmostEqual(float(page.input_value('#rec-latency')), 50, delta=.05)
                     self.assertEqual(errors, [])
                     self.assertEqual(dialogs, [])
-                    browser.close()
             finally:
                 server.shutdown()
                 server.server_close()

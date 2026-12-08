@@ -5,11 +5,13 @@ from pathlib import Path
 import unittest
 
 from vulturetracker import api
+from tests.page_fixture import skip_without_playwright
 from tests.test_modimport import bank
 from tests.test_tablature_sync import complete_song_seed
 from tests import test_tablature_page as helpers
 
 
+@skip_without_playwright
 class TestBandInstrumentsPage(unittest.TestCase):
     page = helpers.TestTablaturePage.page
     muted_page = helpers.TestTablaturePage.muted_page

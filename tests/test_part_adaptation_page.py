@@ -1,6 +1,7 @@
 """Real track setup controls, reused against the packaged executable."""
 import json
 import unittest
+from tests.page_fixture import skip_without_playwright
 from tests import test_tablature_page as helpers
 from tests.test_tablature_sync import complete_song_seed
 from vulturetracker import api
@@ -14,6 +15,7 @@ def adaptation_song():
     return song
 
 
+@skip_without_playwright
 class TestPartAdaptationPage(unittest.TestCase):
     muted_page = helpers.TestTablaturePage.muted_page
     page = helpers.TestTablaturePage.page
@@ -174,9 +176,7 @@ class TestPartAdaptationPage(unittest.TestCase):
             page.keyboard.press('F6')
             page.wait_for_function('LV.playing && LV.pos?.scoreFrame>12000')
             page.keyboard.press('F8')
-            page.wait_for_function('!LV.playing && pausedTransport?.engine==="live"')
-            # Wait for the worklet's last position delivery before comparing.
-            page.wait_for_timeout(150)
+            page.wait_for_function('!LV.playing && pausedTransport?.engine==="live" && LV.pos?.playing === false')
             frame = page.evaluate('LV.pos.scoreFrame')
             history = page.evaluate('[S.undo,S.redo]')
             for action, track in (('track-next','guitar2'),('track-last','drums'),

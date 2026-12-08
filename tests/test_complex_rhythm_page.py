@@ -104,6 +104,7 @@ class TestComplexRhythmPage(unittest.TestCase):
             print(self.run_rhythm(page, folder / 'song.yaml'))
 
 
+@unittest.skipIf(page_fixture.sync_playwright is None, 'playwright not installed')
 class TestExpressiveArrangementPage(TestComplexRhythmPage):
     @staticmethod
     def song():
